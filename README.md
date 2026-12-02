@@ -1,1 +1,86 @@
-# opeldash
+# Opel Dash — tableau de bord tablette Android (v0.5)
+
+Accueil façon Tesla : carte en direct avec immeubles en 3D, claire le jour et sombre la nuit, vitesse précise, notifications de l'iPhone, musique, données moteur, écran de démarrage avec le logo.
+
+## Lancer le projet
+1. Ouvrir le dossier `OpelDash` dans Android Studio (il télécharge Gradle et propose de mettre les versions à jour).
+2. Sur la tablette : activer le mode développeur (7 taps sur le numéro de version) puis le débogage USB.
+3. Brancher la tablette, cliquer sur Run.
+
+## Premier démarrage sur la tablette
+- Accepter la localisation et les « appareils à proximité » (Bluetooth).
+- Toucher « Autoriser l'affichage de la musique » et activer Opel Dash dans l'accès aux notifications.
+- Bouton Accueil > choisir Opel Dash comme écran d'accueil, « Toujours ».
+- Xiaomi / HyperOS : Réglages > Applications > Opel Dash > Démarrage automatique ON, Économiseur de batterie « Aucune restriction ».
+- Écran d'accueil par défaut sur HyperOS : Réglages > Applications > Applications par défaut > Écran d'accueil > Opel Dash.
+- Mise en veille de l'écran : 30 s (l'appli garde l'écran allumé tant que la tablette est alimentée).
+
+## Guidage
+- Bouton « Itinéraire » (ou l'icône navigation à gauche) : tape une adresse ou un lieu, touche un résultat, c'est parti.
+- Le tracé s'affiche sur la carte, la prochaine manœuvre en haut (flèche, distance, rue), l'heure d'arrivée dessous.
+- Voix en français : une annonce à l'approche (400 m en ville, 1 km sur voie rapide) et une au moment de tourner.
+- Recalcul automatique si tu sors de l'itinéraire.
+- Maison / Travail : la première fois, le bouton ouvre la recherche pour enregistrer l'adresse ; ensuite il lance le guidage directement.
+  Dans la recherche, les icônes maison et mallette à droite d'un résultat l'enregistrent aussi.
+- Station : guidage vers la station-service la plus proche.
+- Services utilisés, gratuits et sans compte : Photon (recherche d'adresses) et Valhalla de FOSSGIS (itinéraires), données OpenStreetMap.
+- Il faut une voix française installée : Réglages > Accessibilité > Synthèse vocale. Si rien ne parle, installe
+  « Services vocaux Google » depuis le Play Store et choisis le français.
+- Pas de guidage par voie (« restez sur la file de gauche ») : les données libres ne le fournissent pas de façon fiable.
+- Pas de bouchons en temps réel : l'itinéraire suit les durées habituelles des routes.
+
+## Paroles
+Paroles synchronisées affichées dans la carte musique, ligne par ligne, avec la chanson en cours (Spotify ou autre appli de musique sur la tablette).
+Elles viennent de LRCLIB (lrclib.net), base gratuite et communautaire : toutes les chansons n'y sont pas, surtout les titres récents ou rares.
+
+## Notifications de l'iPhone (expérimental)
+La tablette se présente à l'iPhone comme une montre connectée (protocole Apple ANCS).
+C'est activé dès le lancement, il suffit d'associer l'iPhone une fois :
+1. Lancer Opel Dash sur la tablette, Bluetooth activé. La carte iPhone affiche le nom à choisir.
+2. Sur l'iPhone : Réglages > Bluetooth > toucher ce nom dans « Autres appareils » > Associer.
+3. Accepter « Autoriser les notifications ».
+4. Envoie-toi un SMS : il doit apparaître en haut de l'écran.
+Si le nom n'apparaît pas sur l'iPhone, éteins et rallume le Bluetooth de la tablette, puis attends 10 secondes.
+
+## Vitesse
+- Avec le boîtier OBD2 associé : vitesse lue directement dans la voiture (« km/h · voiture »).
+- Sans OBD2 : vitesse GPS lissée, avec la précision affichée (« km/h · GPS ±1 »).
+
+## Carte
+MapLibre avec les cartes gratuites OpenFreeMap (OpenStreetMap, sans clé ni compte) : « Positron » le jour, « Dark » la nuit.
+- Suivi de la voiture, orienté dans le sens de la marche, incliné à 55°.
+- Immeubles et monuments en 3D, à leur hauteur réelle quand OpenStreetMap la connaît.
+- Noms des parcs, jardins, monuments, musées, châteaux, lieux de culte, stades, théâtres…
+- Étiquette « À proximité » en haut de la carte quand tu passes à côté d'un de ces lieux.
+Il faut une connexion Internet (SIM de la tablette ou partage de connexion de l'iPhone).
+
+## Si Android Studio ne trouve pas Gradle
+Réglages > Build, Execution, Deployment > Build Tools > Gradle > « Use Gradle from : gradle-wrapper.properties ».
+
+## Jour / nuit
+L'écran passe tout seul en mode sombre au coucher du soleil et revient en clair au lever (`SunClock.kt`).
+Le calcul se fait sur la position GPS de la voiture, sans connexion (Nanterre par défaut tant que le GPS cherche).
+Carte, verre, textes et immeubles changent ensemble.
+
+## Logo
+- Icône de l'appli : `res/mipmap-*/ic_launcher.png`
+- Logo affiché dans l'appli : `res/drawable-nodpi/app_logo.png`
+
+## Structure
+- `MainActivity.kt` : launcher plein écran, permissions, écran allumé si alimentée
+- `DashboardViewModel.kt` : état unique, fusion vitesse GPS / OBD2, trajet, volume
+- `LocationSource.kt` : positions GPS
+- `ObdSource.kt` : boîtier ELM327 (vitesse, régime, température, tension)
+- `AncsClient.kt` : notifications de l'iPhone
+- `Navigator.kt`, `Router.kt`, `Places.kt` : guidage, itinéraire, recherche d'adresses, Maison / Travail
+- `Lyrics.kt` : paroles synchronisées
+- `Http.kt` : appels réseau
+- `MediaListener.kt` : musique en cours
+- `PowerReceiver.kt` : contact mis / coupé
+- `SunClock.kt` : jour ou nuit selon la position du soleil
+- `ui/` : écran d'accueil, carte en direct, écran de démarrage, thèmes clair et sombre
+
+## À faire ensuite
+- Reprendre les animations liquid glass des maquettes (V5)
+- Météo (API gratuite type Open-Meteo)
+- Vérifier le nom de paquet d'Autokit (constante `AUTOKIT`)
