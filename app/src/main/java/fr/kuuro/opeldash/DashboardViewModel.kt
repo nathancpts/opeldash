@@ -51,7 +51,25 @@ data class DashboardState(
     val fix: GpsFix? = null,
     val moving: Boolean = false,
     val voiceEnabled: Boolean = true,
-)
+    // Réglages
+    val themeMode: ThemeMode = ThemeMode.AUTO,
+    val avoidTolls: Boolean = false,
+    val avoidHighways: Boolean = false,
+    val buildings3d: Boolean = true,
+    val placeLabels: Boolean = true,
+    val lyricsEnabled: Boolean = true,
+    val driverName: String = "Nathan",
+    val homePlace: Place? = null,
+    val workPlace: Place? = null,
+) {
+    /** Thème réellement affiché : forcé par l'utilisateur, ou selon le soleil. */
+    val dark: Boolean
+        get() = when (themeMode) {
+            ThemeMode.AUTO -> isNight
+            ThemeMode.LIGHT -> false
+            ThemeMode.DARK -> true
+        }
+}
 
 class DashboardViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -66,6 +84,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     private val audio = app.getSystemService(AudioManager::class.java)!!
     private val navigator = Navigator(app, viewModelScope)
     private val savedPlaces = SavedPlaces(app)
+    private val settings = AppSettings(app)
 
     /** État du guidage (itinéraire, prochaine manœuvre, distance, arrivée). */
     val nav: StateFlow<NavState> = navigator.state
@@ -85,6 +104,23 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     private var tripStartMs = System.currentTimeMillis()
 
     init {
+        // Réglages gardés ; le thème, lui, repart toujours en automatique au démarrage.
+        navigator.voiceEnabled = settings.voiceEnabled
+        navigator.avoidTolls = settings.avoidTolls
+        navigator.avoidHighways = settings.avoidHighways
+        _state.update {
+            it.copy(
+                voiceEnabled = settings.voiceEnabled,
+                avoidTolls = settings.avoidTolls,
+                avoidHighways = settings.avoidHighways,
+                buildings3d = settings.buildings3d,
+                placeLabels = settings.placeLabels,
+                lyricsEnabled = settings.lyricsEnabled,
+                driverName = settings.driverName,
+                homePlace = savedPlaces.get("home"),
+                workPlace = savedPlaces.get("work"),
+            )
+        }
         viewModelScope.launch {
             while (true) {
                 val minutes = (System.currentTimeMillis() - tripStartMs) / 60_000
@@ -227,7 +263,10 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     fun stopNavigation() = navigator.stop()
 
     fun savedPlace(slot: String): Place? = savedPlaces.get(slot)
-    fun savePlace(slot: String, place: Place) = savedPlaces.set(slot, place)
+    fun savePlace(slot: String, place: Place) {
+        savedPlaces.set(slot, place)
+        _state.update { it.copy(homePlace = savedPlaces.get("home"), workPlace = savedPlaces.get("work")) }
+    }
 
     /** Lance le guidage vers Maison ou Travail. Renvoie false si l'adresse n'est pas encore enregistrée. */
     fun navigateSaved(slot: String): Boolean {
@@ -327,7 +366,44 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setVoiceEnabled(enabled: Boolean) {
         navigator.voiceEnabled = enabled
+        settings.voiceEnabled = enabled
         _state.update { it.copy(voiceEnabled = enabled) }
+    }
+
+    /** Thème forcé pour cette session seulement : au prochain démarrage, retour en automatique. */
+    fun setThemeMode(mode: ThemeMode) = _state.update { it.copy(themeMode = mode) }
+
+    fun setAvoidTolls(v: Boolean) {
+        navigator.avoidTolls = v
+        settings.avoidTolls = v
+        _state.update { it.copy(avoidTolls = v) }
+    }
+
+    fun setAvoidHighways(v: Boolean) {
+        navigator.avoidHighways = v
+        settings.avoidHighways = v
+        _state.update { it.copy(avoidHighways = v) }
+    }
+
+    fun setBuildings3d(v: Boolean) {
+        settings.buildings3d = v
+        _state.update { it.copy(buildings3d = v) }
+    }
+
+    fun setPlaceLabels(v: Boolean) {
+        settings.placeLabels = v
+        _state.update { it.copy(placeLabels = v) }
+    }
+
+    fun setLyricsEnabled(v: Boolean) {
+        settings.lyricsEnabled = v
+        _state.update { it.copy(lyricsEnabled = v) }
+    }
+
+    fun setDriverName(name: String) {
+        val clean = name.trim().take(20)
+        settings.driverName = clean
+        _state.update { it.copy(driverName = clean) }
     }
 
     /** Ouvre la fiche d'une appli dans le Play Store (pour installer Spotify, par exemple). */

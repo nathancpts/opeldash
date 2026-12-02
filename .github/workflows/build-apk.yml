@@ -48,7 +48,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Opel Dash 0.7.${{ github.run_number }}
+          name: Opel Dash 0.8.${{ github.run_number }}
           make_latest: "true"
           files: |
             out/OpelDash.apk

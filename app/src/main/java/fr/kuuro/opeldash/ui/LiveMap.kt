@@ -103,6 +103,8 @@ fun LiveMap(
     night: Boolean,
     route: List<GeoPoint>,
     cameraPadding: DoubleArray,
+    buildings3d: Boolean,
+    placeLabels: Boolean,
     onNearbyPlace: (NearbyPlace?) -> Unit,
     onFollowChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -220,6 +222,18 @@ fun LiveMap(
         } else {
             source.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
         }
+    }
+
+    // Réglages : immeubles 3D et noms des lieux affichés ou masqués.
+    LaunchedEffect(style, buildings3d, placeLabels) {
+        val s = style ?: return@LaunchedEffect
+        fun show(id: String, visible: Boolean) {
+            s.getLayer(id)?.setProperties(PropertyFactory.visibility(if (visible) Property.VISIBLE else Property.NONE))
+        }
+        show(LAYER_BUILDINGS, buildings3d)
+        show(LAYER_POI_DOT, placeLabels)
+        show(LAYER_POI_LABEL, placeLabels)
+        show(LAYER_PARK_LABEL, placeLabels)
     }
 
     // Bouton « recentrer » : reprend le suivi tout de suite.

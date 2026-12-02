@@ -32,12 +32,28 @@ data class Route(
 object Router {
     private const val ENDPOINT = "https://valhalla1.openstreetmap.de/route"
 
-    fun route(fromLat: Double, fromLon: Double, headingDeg: Float?, destination: Place): Route? {
+    fun route(
+        fromLat: Double,
+        fromLon: Double,
+        headingDeg: Float?,
+        destination: Place,
+        avoidTolls: Boolean = false,
+        avoidHighways: Boolean = false,
+    ): Route? {
         val origin = JSONObject().put("lat", fromLat).put("lon", fromLon)
         if (headingDeg != null) origin.put("heading", headingDeg.toInt()).put("heading_tolerance", 60)
         val body = JSONObject()
             .put("locations", JSONArray().put(origin).put(JSONObject().put("lat", destination.lat).put("lon", destination.lon)))
             .put("costing", "auto")
+            .put(
+                "costing_options",
+                JSONObject().put(
+                    "auto",
+                    JSONObject()
+                        .put("use_tolls", if (avoidTolls) 0.0 else 0.5)
+                        .put("use_highways", if (avoidHighways) 0.0 else 1.0)
+                )
+            )
             .put("directions_options", JSONObject().put("units", "kilometers").put("language", "fr-FR"))
         val (code, text) = Http.postJson(ENDPOINT, body)
         if (code !in 200..299) return null

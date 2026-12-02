@@ -38,8 +38,6 @@ import fr.kuuro.opeldash.R
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Prénom affiché au démarrage. */
-const val DRIVER_NAME = "Nathan"
 
 private val bootDate = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRENCH)
 private val BootWhite = Color(0xFFFFFFFF)
@@ -97,7 +95,7 @@ fun BootScreen(state: DashboardState, modifier: Modifier = Modifier) {
                 )
             }
             Spacer(Modifier.height(40.dp))
-            Text("Bonjour $DRIVER_NAME", fontSize = 46.sp, fontWeight = FontWeight.ExtraLight, color = BootWhite)
+            Text(if (state.driverName.isBlank()) "Bonjour" else "Bonjour ${state.driverName}", fontSize = 46.sp, fontWeight = FontWeight.ExtraLight, color = BootWhite)
             Spacer(Modifier.height(10.dp))
             Text(
                 state.now.format(bootDate).replaceFirstChar { it.uppercase() },

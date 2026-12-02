@@ -58,6 +58,10 @@ class Navigator(context: Context, private val scope: CoroutineScope) : TextToSpe
     /** Voix du guidage (activée par défaut). */
     var voiceEnabled = true
 
+    /** Préférences d'itinéraire, prises en compte au prochain calcul. */
+    var avoidTolls = false
+    var avoidHighways = false
+
     private var route: Route? = null
     private var cumulative = DoubleArray(0)
     private var maneuverAt = DoubleArray(0)
@@ -112,7 +116,7 @@ class Navigator(context: Context, private val scope: CoroutineScope) : TextToSpe
         job = scope.launch {
             val heading = if (fix.speedKmh > 8f) fix.bearing else null
             val r = withContext(Dispatchers.IO) {
-                runCatching { Router.route(fix.lat, fix.lon, heading, destination) }.getOrNull()
+                runCatching { Router.route(fix.lat, fix.lon, heading, destination, avoidTolls, avoidHighways) }.getOrNull()
             }
             if (r == null || r.shape.size < 2 || r.maneuvers.isEmpty()) {
                 _state.update {

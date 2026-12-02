@@ -59,6 +59,7 @@ import fr.kuuro.opeldash.NavState
 import fr.kuuro.opeldash.Place
 import fr.kuuro.opeldash.R
 import fr.kuuro.opeldash.SpeedSource
+import fr.kuuro.opeldash.ThemeMode
 import fr.kuuro.opeldash.UpdateState
 import kotlinx.coroutines.delay
 import java.time.format.DateTimeFormatter
@@ -94,7 +95,7 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
     var nearby by remember { mutableStateOf<NearbyPlace?>(null) }
 
     // Jour = clair, nuit = sombre : bascule au coucher et au lever du soleil.
-    SideEffect { Dash.dark = state.isNight }
+    SideEffect { Dash.dark = state.dark }
 
     // Écran de démarrage : au lancement et à chaque remise du contact.
     var showBoot by remember { mutableStateOf(true) }
@@ -121,9 +122,11 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
             fix = state.fix,
             moving = state.moving,
             recenterKey = recenter,
-            night = state.isNight,
+            night = state.dark,
             route = if (nav.active) nav.route else emptyList(),
             cameraPadding = cameraPadding,
+            buildings3d = state.buildings3d,
+            placeLabels = state.placeLabels,
             onNearbyPlace = { nearby = it },
             onFollowChange = { following = it },
             modifier = Modifier.fillMaxSize()
@@ -202,7 +205,16 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
         )
     }
     if (settingsOpen) {
-        SettingsDialog(state = state, update = update, viewModel = viewModel, onDismiss = { settingsOpen = false })
+        SettingsDialog(
+            state = state,
+            update = update,
+            viewModel = viewModel,
+            onEditPlace = { slot ->
+                settingsOpen = false
+                openSearch(slot)
+            },
+            onDismiss = { settingsOpen = false },
+        )
     }
     if (vehicleOpen) {
         VehicleDialog(state = state, onDismiss = { vehicleOpen = false })
@@ -865,12 +877,12 @@ private fun MusicCard(
                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }) { Text("Autoriser l’affichage de la musique", color = Dash.Accent) }
         }
-        val lyrics = state.lyrics
+        val lyrics = state.lyrics?.takeIf { state.lyricsEnabled }
         if (lyrics != null) {
             LyricsView(lyrics, state.lyricIndex, Modifier.fillMaxWidth().weight(1f))
         } else {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                if (media.title != null) Text("Paroles indisponibles pour ce titre", fontSize = 13.sp, color = Dash.TextQuiet)
+                if (media.title != null && state.lyricsEnabled) Text("Paroles indisponibles pour ce titre", fontSize = 13.sp, color = Dash.TextQuiet)
             }
         }
         // Volume et lecture sur une seule ligne
@@ -991,8 +1003,31 @@ private fun SettingRow(title: String, detail: String? = null, onClick: (() -> Un
 }
 
 @Composable
-private fun SettingsDialog(state: DashboardState, update: UpdateState, viewModel: DashboardViewModel, onDismiss: () -> Unit) {
+private fun SettingsSection(title: String) {
+    Text(
+        title.uppercase(),
+        fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = Dash.Accent,
+        modifier = Modifier.padding(start = 6.dp, top = 8.dp)
+    )
+}
+
+@Composable
+private fun SettingSwitch(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    SettingRow(title, detail, onClick = { onChange(!checked) }, trailing = {
+        Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = Dash.Accent))
+    })
+}
+
+@Composable
+private fun SettingsDialog(
+    state: DashboardState,
+    update: UpdateState,
+    viewModel: DashboardViewModel,
+    onEditPlace: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
     PanelDialog("Réglages", onDismiss) {
+        // ----- Mise à jour -----
         SettingRow(
             if (update.available) "Mise à jour disponible" else "Mise à jour",
             when {
@@ -1010,41 +1045,103 @@ private fun SettingsDialog(state: DashboardState, update: UpdateState, viewModel
                 ) { Text(if (update.available) "Mettre à jour" else "Vérifier") }
             }
         )
+
+        // ----- Affichage -----
+        SettingsSection("Affichage")
         SettingRow(
+            "Thème",
+            when (state.themeMode) {
+                ThemeMode.AUTO -> "Automatique : clair le jour, sombre la nuit"
+                else -> "Forcé jusqu’au prochain démarrage, puis retour en automatique"
+            },
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf(ThemeMode.AUTO to "Auto", ThemeMode.LIGHT to "Clair", ThemeMode.DARK to "Sombre").forEach { (mode, label) ->
+                val selected = state.themeMode == mode
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (selected) Dash.Accent else Dash.Track)
+                        .clickable { viewModel.setThemeMode(mode) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = if (selected) Color.White else Dash.Text)
+                }
+            }
+        }
+        SettingSwitch("Immeubles en 3D", "Volumes des bâtiments sur la carte", state.buildings3d, viewModel::setBuildings3d)
+        SettingSwitch("Noms des lieux", "Parcs, monuments, musées et étiquette « À proximité »", state.placeLabels, viewModel::setPlaceLabels)
+        var name by remember { mutableStateOf(state.driverName) }
+        OutlinedTextField(
+            value = name,
+            onValueChange = {
+                name = it.take(20)
+                viewModel.setDriverName(name)
+            },
+            label = { Text("Prénom affiché au démarrage") },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Dash.Text,
+                unfocusedTextColor = Dash.Text,
+                focusedBorderColor = Dash.Accent,
+                cursorColor = Dash.Accent,
+            ),
+        )
+
+        // ----- Guidage -----
+        SettingsSection("Guidage")
+        SettingSwitch(
             "Voix du guidage",
             if (state.voiceEnabled) "Les instructions sont annoncées à voix haute" else "Guidage silencieux",
-            trailing = {
-                Switch(
-                    checked = state.voiceEnabled,
-                    onCheckedChange = { viewModel.setVoiceEnabled(it) },
-                    colors = SwitchDefaults.colors(checkedTrackColor = Dash.Accent)
-                )
-            }
+            state.voiceEnabled, viewModel::setVoiceEnabled
         )
+        SettingSwitch("Éviter les péages", "Pris en compte au prochain itinéraire", state.avoidTolls, viewModel::setAvoidTolls)
+        SettingSwitch("Éviter les autoroutes", "Pris en compte au prochain itinéraire", state.avoidHighways, viewModel::setAvoidHighways)
+        SettingRow("Maison", state.homePlace?.let { "${it.name} · ${it.detail}" } ?: "Pas encore enregistrée", onClick = { onEditPlace("home") })
+        SettingRow("Travail", state.workPlace?.let { "${it.name} · ${it.detail}" } ?: "Pas encore enregistré", onClick = { onEditPlace("work") })
+        SettingRow(
+            "Voix française",
+            "Synthèse vocale utilisée par le guidage",
+            onClick = { viewModel.openSystem("com.android.settings.TTS_SETTINGS") }
+        )
+
+        // ----- Musique -----
+        SettingsSection("Musique")
+        SettingSwitch("Paroles", "Paroles synchronisées dans la carte musique", state.lyricsEnabled, viewModel::setLyricsEnabled)
+        SettingRow(
+            "Accès aux notifications",
+            if (state.media.sourceApp != null) "Autorisé" else "À autoriser pour afficher Spotify et les paroles",
+            onClick = { viewModel.openSystem(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
+        )
+
+        // ----- Connexions -----
+        SettingsSection("Connexions")
         SettingRow(
             "iPhone",
             "${state.iphoneStatus} · nom de la tablette : « ${state.tabletName ?: "?"} »",
             onClick = { viewModel.openSystem(Settings.ACTION_BLUETOOTH_SETTINGS) }
         )
         SettingRow(
-            "Musique (accès aux notifications)",
-            if (state.media.sourceApp != null) "Autorisé" else "À autoriser pour afficher Spotify et les paroles",
-            onClick = { viewModel.openSystem(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
-        )
-        SettingRow(
-            "Écran d’accueil par défaut",
-            "Choisir Opel Dash pour qu’il s’ouvre au démarrage",
-            onClick = { viewModel.openSystem(Settings.ACTION_HOME_SETTINGS) }
-        )
-        SettingRow(
-            "Voix française",
-            "Synthèse vocale utilisée par le guidage",
-            onClick = { viewModel.openSystem("com.android.settings.TTS_SETTINGS") }
+            "Boîtier OBD2",
+            if (state.obdConnected) "Connecté" else "Non connecté · à associer dans les réglages Bluetooth",
+            onClick = { viewModel.openSystem(Settings.ACTION_BLUETOOTH_SETTINGS) }
         )
         SettingRow(
             "GPS",
             state.fix?.let { "Précision ±${it.accuracyM.toInt()} m" } ?: "Recherche du signal…",
             onClick = { viewModel.openSystem(Settings.ACTION_LOCATION_SOURCE_SETTINGS) }
+        )
+
+        // ----- Tablette -----
+        SettingsSection("Tablette")
+        SettingRow(
+            "Écran d’accueil par défaut",
+            "Choisir Opel Dash pour qu’il s’ouvre au démarrage",
+            onClick = { viewModel.openSystem(Settings.ACTION_HOME_SETTINGS) }
         )
         SettingRow("Réglages Android", onClick = { viewModel.openSystem(Settings.ACTION_SETTINGS) })
         Text("Opel Dash ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = Dash.TextQuiet, modifier = Modifier.padding(start = 6.dp))
