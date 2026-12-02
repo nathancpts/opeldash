@@ -105,6 +105,7 @@ fun LiveMap(
     route: List<GeoPoint>,
     cameraPadding: DoubleArray,
     buildings3d: Boolean,
+    map3d: Boolean,
     placeLabels: Boolean,
     onNearbyPlace: (NearbyPlace?) -> Unit,
     onFollowChange: (Boolean) -> Unit,
@@ -124,6 +125,8 @@ fun LiveMap(
     var lastFixAt by remember { mutableStateOf(0L) }
     val nearbyCallback by rememberUpdatedState(onNearbyPlace)
     val followCallback by rememberUpdatedState(onFollowChange)
+    // 3D : carte inclinée ; 2D : vue de dessus
+    val tilt = if (map3d) DRIVE_TILT else 0.0
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -216,7 +219,7 @@ fun LiveMap(
         val position = CameraPosition.Builder()
             .target(LatLng(f.lat, f.lon))
             .zoom(zoom)
-            .tilt(DRIVE_TILT)
+            .tilt(tilt)
             .bearing(cameraBearing)
             .padding(cameraPadding[0], cameraPadding[1], cameraPadding[2], cameraPadding[3])
             .build()
@@ -242,12 +245,22 @@ fun LiveMap(
     }
 
     // Réglages : immeubles 3D et noms des lieux affichés ou masqués.
-    LaunchedEffect(style, buildings3d, placeLabels) {
+    // Bascule 3D / 2D : la carte s'incline ou se met à plat tout de suite.
+    LaunchedEffect(map3d) {
+        val m = map ?: return@LaunchedEffect
+        val current = m.cameraPosition
+        m.animateCamera(
+            CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(current).tilt(tilt).build()),
+            700
+        )
+    }
+
+    LaunchedEffect(style, buildings3d, map3d, placeLabels) {
         val s = style ?: return@LaunchedEffect
         fun show(id: String, visible: Boolean) {
             s.getLayer(id)?.setProperties(PropertyFactory.visibility(if (visible) Property.VISIBLE else Property.NONE))
         }
-        show(LAYER_BUILDINGS, buildings3d)
+        show(LAYER_BUILDINGS, buildings3d && map3d)
         show(LAYER_POI_DOT, placeLabels)
         show(LAYER_POI_LABEL, placeLabels)
         show(LAYER_PARK_LABEL, placeLabels)
@@ -262,7 +275,7 @@ fun LiveMap(
         val f = fix ?: return@LaunchedEffect
         m.animateCamera(
             CameraUpdateFactory.newCameraPosition(
-                CameraPosition.Builder().target(LatLng(f.lat, f.lon)).zoom(DRIVE_ZOOM).tilt(DRIVE_TILT).bearing(cameraBearing)
+                CameraPosition.Builder().target(LatLng(f.lat, f.lon)).zoom(DRIVE_ZOOM).tilt(tilt).bearing(cameraBearing)
                     .padding(cameraPadding[0], cameraPadding[1], cameraPadding[2], cameraPadding[3]).build()
             ),
             700

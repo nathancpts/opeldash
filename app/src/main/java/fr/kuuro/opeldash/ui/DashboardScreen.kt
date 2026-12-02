@@ -134,6 +134,7 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
     }
     var settingsOpen by remember { mutableStateOf(false) }
     var vehicleOpen by remember { mutableStateOf(false) }
+    var spotifyOpen by remember { mutableStateOf(false) }
     var recenter by remember { mutableIntStateOf(0) }
     var following by remember { mutableStateOf(true) }
     var nearby by remember { mutableStateOf<NearbyPlace?>(null) }
@@ -199,7 +200,7 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
             vehicleOpen = false
         },
         navigation = { openSearch(null) },
-        music = { if (!viewModel.launchApp(SPOTIFY)) viewModel.openStore(SPOTIFY) },
+        music = { spotifyOpen = true },
         carPlay = {
             if (!viewModel.launchApp(AUTOKIT)) {
                 Toast.makeText(context, "Autokit n’est pas installé : il s’installe avec le boîtier CarPlay Carlinkit.", Toast.LENGTH_LONG).show()
@@ -221,6 +222,7 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
             route = shownRoute,
             cameraPadding = cameraPadding,
             buildings3d = state.buildings3d,
+            map3d = state.map3d,
             placeLabels = state.placeLabels,
             onNearbyPlace = { nearby = it },
             onFollowChange = { following = it },
@@ -244,9 +246,10 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
                 TopBar(state, nav, viewModel::stopNavigation)
                 MapOverlay(
                     state = state, nearby = nearby, following = following, onRecenter = actions.recenter,
+                    onToggle3d = { viewModel.setMap3d(!state.map3d) },
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 )
-                MusicCard(state, viewModel, Modifier.fillMaxWidth().height(MUSIC_HEIGHT.dp))
+                MusicCard(state, viewModel, onOpenSpotify = actions.music, modifier = Modifier.fillMaxWidth().height(MUSIC_HEIGHT.dp))
                 Dock(actions, state, update.available)
             }
         } else {
@@ -260,13 +263,14 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(GAP.dp)) {
                         MapOverlay(
                             state = state, nearby = nearby, following = following, onRecenter = actions.recenter,
+                            onToggle3d = { viewModel.setMap3d(!state.map3d) },
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         )
                         Column(
                             Modifier.width(RIGHT_COLUMN.dp).fillMaxHeight(),
                             verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Bottom)
                         ) {
-                            MusicCard(state, viewModel, Modifier.fillMaxWidth().height(MUSIC_HEIGHT.dp))
+                            MusicCard(state, viewModel, onOpenSpotify = actions.music, modifier = Modifier.fillMaxWidth().height(MUSIC_HEIGHT.dp))
                             VehicleCard(state, onClick = actions.vehicle)
                         }
                     }
@@ -318,6 +322,9 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
             },
             onDismiss = { settingsOpen = false },
         )
+    }
+    if (spotifyOpen) {
+        SpotifyPanel(state = state, viewModel = viewModel, onDismiss = { spotifyOpen = false })
     }
     if (vehicleOpen) {
         VehicleDialog(state = state, onDismiss = { vehicleOpen = false })
@@ -811,9 +818,47 @@ private fun MapOverlay(
     nearby: NearbyPlace?,
     following: Boolean,
     onRecenter: () -> Unit,
+    onToggle3d: () -> Unit,
     modifier: Modifier,
 ) {
     Box(modifier) {
+        // Bascule carte 3D / 2D, en bas à droite
+        Column(
+            Modifier.align(Alignment.BottomEnd),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            AnimatedVisibility(
+                visible = !following,
+                enter = scaleIn(softSpring()) + fadeIn(),
+                exit = scaleOut() + fadeOut(),
+            ) {
+                PressButton(
+                    onClick = onRecenter,
+                    size = 64.dp,
+                    background = Brush.linearGradient(listOf(Color(0xFF7CC0FF), Dash.Accent)),
+                    shadowColor = Dash.Accent,
+                ) { Icon(Icons.Rounded.Navigation, "Recentrer sur la voiture", tint = Color.White, modifier = Modifier.size(28.dp)) }
+            }
+            PressButton(
+                onClick = onToggle3d,
+                size = 64.dp,
+                background = Brush.verticalGradient(listOf(Dash.GlassA, Dash.GlassB)),
+                shadowColor = Dash.GlassShadow,
+            ) {
+                AnimatedContent(
+                    targetState = state.map3d,
+                    transitionSpec = { (scaleIn(softSpring()) + fadeIn()) togetherWith (scaleOut() + fadeOut()) },
+                    label = "3d"
+                ) { is3d ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (is3d) "3D" else "2D", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Dash.Accent, lineHeight = 20.sp)
+                        Text("carte", fontSize = 10.sp, color = Dash.TextQuiet, lineHeight = 11.sp)
+                    }
+                }
+            }
+        }
+
         // Lieu remarquable à côté de la voiture : parc, monument, musée…
         var lastPlace by remember { mutableStateOf<NearbyPlace?>(null) }
         LaunchedEffect(nearby) { if (nearby != null) lastPlace = nearby }
@@ -828,20 +873,6 @@ private fun MapOverlay(
 
         SpeedCard(state, Modifier.align(Alignment.BottomStart))
 
-        // Recentrer sur la voiture : apparaît quand la carte ne suit plus la voiture
-        AnimatedVisibility(
-            visible = !following,
-            modifier = Modifier.align(Alignment.BottomEnd),
-            enter = scaleIn(softSpring()) + fadeIn(),
-            exit = scaleOut() + fadeOut(),
-        ) {
-            PressButton(
-                onClick = onRecenter,
-                size = 64.dp,
-                background = Brush.linearGradient(listOf(Color(0xFF7CC0FF), Dash.Accent)),
-                shadowColor = Dash.Accent,
-            ) { Icon(Icons.Rounded.Navigation, "Recentrer sur la voiture", tint = Color.White, modifier = Modifier.size(28.dp)) }
-        }
 
         if (!state.hasLocationPermission) {
             Text(
@@ -1287,7 +1318,7 @@ private fun PlaceRow(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MusicCard(state: DashboardState, viewModel: DashboardViewModel, modifier: Modifier) {
+private fun MusicCard(state: DashboardState, viewModel: DashboardViewModel, onOpenSpotify: () -> Unit, modifier: Modifier) {
     val pager = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
 
@@ -1306,7 +1337,7 @@ private fun MusicCard(state: DashboardState, viewModel: DashboardViewModel, modi
     Box(modifier.glass(30.dp)) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
             if (page == 0) {
-                PlayerPage(state, viewModel, onLyrics = { scope.launch { pager.animateScrollToPage(1) } })
+                PlayerPage(state, viewModel, onLyrics = { scope.launch { pager.animateScrollToPage(1) } }, onOpenSpotify = onOpenSpotify)
             } else {
                 LyricsPage(state, onBack = { scope.launch { pager.animateScrollToPage(0) } })
             }
@@ -1349,7 +1380,7 @@ private fun MusicCard(state: DashboardState, viewModel: DashboardViewModel, modi
 }
 
 @Composable
-private fun PlayerPage(state: DashboardState, viewModel: DashboardViewModel, onLyrics: () -> Unit) {
+private fun PlayerPage(state: DashboardState, viewModel: DashboardViewModel, onLyrics: () -> Unit, onOpenSpotify: () -> Unit) {
     val context = LocalContext.current
     val media = state.media
     val hasLyrics = state.lyricsEnabled && !state.lyrics.isNullOrEmpty()
@@ -1360,6 +1391,7 @@ private fun PlayerPage(state: DashboardState, viewModel: DashboardViewModel, onL
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(
                 Modifier.size(56.dp).shadow(12.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenSpotify)
                     .background(Brush.linearGradient(listOf(Color(0xFF22C3B0), Color(0xFF4DA3FF), Color(0xFF8B6CF6)))),
                 contentAlignment = Alignment.Center
             ) {
@@ -1793,6 +1825,7 @@ private fun SettingsDialog(
                 }
             }
         }
+        SettingSwitch("Carte en 3D", "Carte inclinée ; sinon vue de dessus (aussi avec le bouton 3D / 2D)", state.map3d, viewModel::setMap3d)
         SettingSwitch("Immeubles en 3D", "Volumes des bâtiments sur la carte", state.buildings3d, viewModel::setBuildings3d)
         SettingSwitch("Noms des lieux", "Parcs, monuments, musées et étiquette « À proximité »", state.placeLabels, viewModel::setPlaceLabels)
         var name by remember { mutableStateOf(state.driverName) }
@@ -1833,6 +1866,20 @@ private fun SettingsDialog(
 
         // ----- Musique -----
         SettingsSection("Musique")
+        val spotifyAccount by viewModel.spotifyAccount.collectAsStateWithLifecycle()
+        SettingRow(
+            "Compte Spotify",
+            when {
+                spotifyAccount.loggedIn -> "Connecté · ${spotifyAccount.userName ?: ""}"
+                spotifyAccount.configured -> "Clé enregistrée, pas encore connecté (bouton Musique)"
+                else -> "À relier depuis le bouton Musique"
+            },
+            trailing = {
+                if (spotifyAccount.loggedIn) {
+                    TextButton(onClick = viewModel::spotifyLogout) { Text("Déconnecter", color = Dash.Danger) }
+                }
+            }
+        )
         SettingSwitch("Paroles", "Paroles synchronisées dans la carte musique", state.lyricsEnabled, viewModel::setLyricsEnabled)
         SettingRow(
             "Accès aux notifications",
@@ -1845,7 +1892,18 @@ private fun SettingsDialog(
         SettingRow(
             "iPhone",
             "${state.iphoneStatus} · nom de la tablette : « ${state.tabletName ?: "?"} »",
-            onClick = { viewModel.openSystem(Settings.ACTION_BLUETOOTH_SETTINGS) }
+            onClick = { viewModel.openSystem(Settings.ACTION_BLUETOOTH_SETTINGS) },
+            trailing = {
+                Button(
+                    onClick = viewModel::reconnectIphone,
+                    colors = ButtonDefaults.buttonColors(containerColor = Dash.Accent),
+                ) { Text("Reconnecter") }
+            }
+        )
+        SettingRow(
+            "Rester connecté écran éteint",
+            "Batterie : « Aucune restriction » et démarrage automatique activé pour Opel Dash",
+            onClick = viewModel::openAppDetails
         )
         SettingRow(
             "Boîtier OBD2",

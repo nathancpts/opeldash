@@ -16,7 +16,20 @@ import kotlinx.coroutines.flow.StateFlow
  * Service vide : sa seule présence, une fois autorisé dans
  * Réglages > Notifications > Accès aux notifications, permet de lire les sessions média.
  */
-class MediaListener : NotificationListenerService()
+class MediaListener : NotificationListenerService() {
+    /**
+     * Après une mise à jour de l'appli, Android oublie parfois de relancer ce service alors que l'accès
+     * est toujours accordé : on lui demande de le relancer au lieu de devoir réautoriser à la main.
+     */
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        runCatching { requestRebind(ComponentName(this, MediaListener::class.java)) }
+    }
+}
+
+/** L'accès aux notifications (musique, paroles) est-il accordé à Opel Dash ? */
+fun hasNotificationAccess(context: Context): Boolean =
+    androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
 
 data class MediaInfo(
     val title: String? = null,
@@ -62,6 +75,10 @@ class MediaSource(private val context: Context) {
 
     /** À rappeler au retour sur l'appli : l'accès aux notifications a pu être accordé entre-temps. */
     fun refresh() {
+        // Accès toujours accordé mais service décroché (typique juste après une mise à jour) : on le relance.
+        if (hasNotificationAccess(context)) {
+            runCatching { NotificationListenerService.requestRebind(listenerComponent) }
+        }
         try {
             manager.removeOnActiveSessionsChangedListener(sessionsListener)
             manager.addOnActiveSessionsChangedListener(sessionsListener, listenerComponent)

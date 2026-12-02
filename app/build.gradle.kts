@@ -17,6 +17,8 @@ android {
         targetSdk = 35
         versionCode = 100 + buildNumber
         versionName = "0.9.$buildNumber"
+        // Clé de l'appli Spotify (developer.spotify.com), aussi modifiable dans le panneau Musique
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"\"")
         // Processeur de la Redmi Pad 2 Pro (et de presque toutes les tablettes récentes) : APK bien plus léger.
         ndk {
             abiFilters += "arm64-v8a"

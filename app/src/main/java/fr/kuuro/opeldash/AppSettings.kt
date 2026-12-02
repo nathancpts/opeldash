@@ -25,6 +25,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("buildings_3d", true)
         set(v) = prefs.edit().putBoolean("buildings_3d", v).apply()
 
+    /** Carte inclinée en 3D (sinon vue de dessus, en 2D). */
+    var map3d: Boolean
+        get() = prefs.getBoolean("map_3d", true)
+        set(v) = prefs.edit().putBoolean("map_3d", v).apply()
+
     var placeLabels: Boolean
         get() = prefs.getBoolean("place_labels", true)
         set(v) = prefs.edit().putBoolean("place_labels", v).apply()

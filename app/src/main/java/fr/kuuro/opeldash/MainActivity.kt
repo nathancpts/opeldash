@@ -1,6 +1,8 @@
 package fr.kuuro.opeldash
 
 import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -8,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -24,15 +27,16 @@ class MainActivity : ComponentActivity() {
 
     private val permissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        val location = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+    ) { _ ->
+        val location = granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)
         val bluetooth = Build.VERSION.SDK_INT < 31 || (
-            result[Manifest.permission.BLUETOOTH_CONNECT] == true &&
-                result[Manifest.permission.BLUETOOTH_ADVERTISE] == true
+            granted(Manifest.permission.BLUETOOTH_CONNECT) && granted(Manifest.permission.BLUETOOTH_ADVERTISE)
             )
         viewModel.onPermissions(location = location, bluetooth = bluetooth)
     }
+
+    private fun granted(permission: String) =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,7 +50,14 @@ class MainActivity : ComponentActivity() {
                 add(Manifest.permission.BLUETOOTH_ADVERTISE)
             }
         }
-        permissions.launch(wanted.toTypedArray())
+        // Autorisations gardées d'une mise à jour à l'autre : on ne redemande que celles qui manquent.
+        val missing = wanted.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) {
+            viewModel.onPermissions(location = true, bluetooth = true)
+        } else {
+            permissions.launch(missing.toTypedArray())
+        }
+        handleLink(intent)
 
         // Écran allumé tant que la tablette est alimentée (contact mis).
         lifecycleScope.launch {
@@ -65,6 +76,21 @@ class MainActivity : ComponentActivity() {
             OpelDashTheme {
                 DashboardScreen(viewModel = viewModel)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLink(intent)
+    }
+
+    /** Retour de la connexion Spotify (opeldash://spotify-callback?code=…). */
+    private fun handleLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "opeldash" && data.host == "spotify-callback") {
+            viewModel.handleSpotifyRedirect(data)
+            intent.data = null
         }
     }
 

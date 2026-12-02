@@ -1,6 +1,7 @@
 package fr.kuuro.opeldash
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -13,7 +14,11 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -51,6 +56,10 @@ class AncsClient(private val context: Context) {
 
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val main = Handler(Looper.getMainLooper())
+    private val prefs = context.getSharedPreferences("opeldash_iphone", Context.MODE_PRIVATE)
+    private var receiverRegistered = false
+    private var connectStartedAt = 0L
+    private var directAttempt = false
 
     private var server: BluetoothGattServer? = null
     private var gatt: BluetoothGatt? = null
@@ -81,6 +90,7 @@ class AncsClient(private val context: Context) {
 
     /** Démarre l'écoute. Sans effet si elle tourne déjà ; à rappeler si le Bluetooth était éteint. */
     fun start() {
+        registerReceiver()
         if (server != null) return
         if (Build.VERSION.SDK_INT < 31) { _status.value = "Android 12 minimum requis"; return }
         val mgr = manager ?: return
@@ -115,15 +125,91 @@ class AncsClient(private val context: Context) {
     }
 
     fun stop() {
+        teardown()
+        if (receiverRegistered) {
+            runCatching { context.unregisterReceiver(bluetoothReceiver) }
+            receiverRegistered = false
+        }
+    }
+
+    /** Coupe tout (annonce, lien avec l'iPhone, serveur) sans oublier l'iPhone associé. */
+    private fun teardown() {
         try {
             manager?.adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback)
+            gatt?.disconnect()
             gatt?.close()
             server?.close()
         } catch (_: SecurityException) {
+        } catch (_: Exception) {
         }
         gatt = null
         server = null
+        ops.clear()
+        busy = false
+        dataBuffer.reset()
         _connected.value = false
+        _call.value = null
+    }
+
+    /** Reconnexion complète (bouton « Reconnecter » des réglages, ou Bluetooth rallumé). */
+    fun restart() {
+        teardown()
+        _status.value = "Reconnexion…"
+        start()
+        main.postDelayed({ connectBondedIphone() }, 800)
+    }
+
+    /**
+     * Bluetooth rallumé, iPhone associé ou iPhone qui revient à portée : on se reconnecte tout de suite,
+     * sans attendre la vérification toutes les 10 s.
+     */
+    private val bluetoothReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+            when (intent.action) {
+                BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                    when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
+                        BluetoothAdapter.STATE_ON -> main.postDelayed({ restart() }, 1_500)
+                        BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> {
+                            teardown()
+                            _status.value = "Bluetooth de la tablette éteint"
+                        }
+                    }
+                }
+                BluetoothDevice.ACTION_BOND_STATE_CHANGED, BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                    val device = deviceFrom(intent) ?: return
+                    if (!_connected.value && isIphone(device)) {
+                        main.postDelayed({ connectTo(device, direct = true) }, 1_000)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun registerReceiver() {
+        if (receiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(context, bluetoothReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            receiverRegistered = true
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun deviceFrom(intent: Intent): BluetoothDevice? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+        else intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+
+    private fun isIphone(d: BluetoothDevice): Boolean = try {
+        d.address == prefs.getString(KEY_PHONE, null) ||
+            d.name?.lowercase().orEmpty().contains("iphone") ||
+            (d.bondState == BluetoothDevice.BOND_BONDED &&
+                d.bluetoothClass?.majorDeviceClass == android.bluetooth.BluetoothClass.Device.Major.PHONE)
+    } catch (_: SecurityException) {
+        false
     }
 
     private val advertiseCallback = object : AdvertiseCallback() {
@@ -142,24 +228,40 @@ class AncsClient(private val context: Context) {
      * elle-même à lui en Bluetooth basse consommation pour lire ses notifications.
      */
     fun connectBondedIphone() {
-        if (gatt != null || _connected.value) return
+        if (_connected.value) return
+        // Une tentative bloquée depuis plus de 40 s est abandonnée et relancée.
+        if (gatt != null && System.currentTimeMillis() - connectStartedAt < 40_000) return
         try {
-            val phone = manager?.adapter?.bondedDevices?.firstOrNull { d ->
-                val name = d.name?.lowercase().orEmpty()
-                name.contains("iphone") ||
-                    d.bluetoothClass?.majorDeviceClass == android.bluetooth.BluetoothClass.Device.Major.PHONE
-            } ?: return
-            _status.value = "Connexion à ${phone.name ?: "l’iPhone"}…"
-            gatt = phone.connectGatt(context, true, clientCallback, BluetoothDevice.TRANSPORT_LE)
+            if (manager?.adapter?.isEnabled != true) return
+            val bonded = manager?.adapter?.bondedDevices.orEmpty()
+            val saved = prefs.getString(KEY_PHONE, null)
+            val phone = bonded.firstOrNull { it.address == saved } ?: bonded.firstOrNull { isIphone(it) } ?: return
+            // On alterne connexion directe (rapide) et connexion automatique (attend que l'iPhone soit à portée).
+            directAttempt = !directAttempt
+            connectTo(phone, direct = directAttempt)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    private fun connectTo(device: BluetoothDevice, direct: Boolean) {
+        if (_connected.value) return
+        try {
+            gatt?.let {
+                it.disconnect()
+                it.close()
+            }
+            connectStartedAt = System.currentTimeMillis()
+            _status.value = "Connexion à ${device.name ?: "l’iPhone"}…"
+            gatt = device.connectGatt(context, !direct, clientCallback, BluetoothDevice.TRANSPORT_LE)
         } catch (_: SecurityException) {
         }
     }
 
     private val serverCallback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
-            if (newState == BluetoothProfile.STATE_CONNECTED && gatt == null) {
+            if (newState == BluetoothProfile.STATE_CONNECTED && !_connected.value) {
                 // L'iPhone s'est connecté : on ouvre un client GATT sur le même lien pour lire ANCS.
-                gatt = device.connectGatt(context, false, clientCallback, BluetoothDevice.TRANSPORT_LE)
+                main.post { connectTo(device, direct = true) }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 main.post { advertise() }
             }
@@ -169,20 +271,30 @@ class AncsClient(private val context: Context) {
     private val clientCallback = object : BluetoothGattCallback() {
 
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (g != gatt) {
+                // Ancienne tentative : on la ferme.
+                if (newState == BluetoothProfile.STATE_DISCONNECTED) runCatching { g.close() }
+                return
+            }
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     _status.value = "iPhone connecté, ouverture des notifications…"
-                    main.postDelayed({ g.discoverServices() }, 600)
+                    prefs.edit().putString(KEY_PHONE, g.device.address).apply()
+                    runCatching { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
+                    main.postDelayed({ runCatching { g.discoverServices() } }, 600)
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
-                    g.close()
-                    if (gatt == g) gatt = null
+                    runCatching { g.close() }
+                    gatt = null
                     ops.clear()
                     busy = false
+                    dataBuffer.reset()
                     _connected.value = false
                     _call.value = null
-                    _status.value = "iPhone déconnecté"
+                    _status.value = if (status == BluetoothGatt.GATT_SUCCESS) "iPhone déconnecté" else "iPhone déconnecté, nouvelle tentative…"
                     main.postDelayed({ advertise() }, 1_000)
+                    // Reconnexion rapide (erreur 133, iPhone verrouillé, coupure)
+                    main.postDelayed({ connectBondedIphone() }, 2_500)
                 }
             }
         }
@@ -380,6 +492,7 @@ class AncsClient(private val context: Context) {
         val DATA_SOURCE: UUID = UUID.fromString("22EAC6E9-24D6-4BB5-BE44-B36ACE7C7BFB")
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
+        private const val KEY_PHONE = "iphone_address"
         private const val EVENT_ADDED = 0
         private const val EVENT_REMOVED = 2
         private const val CATEGORY_INCOMING_CALL = 1

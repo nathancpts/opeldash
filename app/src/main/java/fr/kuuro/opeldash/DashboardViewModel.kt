@@ -56,6 +56,7 @@ data class DashboardState(
     val avoidTolls: Boolean = false,
     val avoidHighways: Boolean = false,
     val buildings3d: Boolean = true,
+    val map3d: Boolean = true,
     val placeLabels: Boolean = true,
     val lyricsEnabled: Boolean = true,
     val driverName: String = "Nathan",
@@ -92,6 +93,14 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     private val savedPlaces = SavedPlaces(app)
     private val settings = AppSettings(app)
     private val appIcons = AppIcons(app)
+    private val spotify = SpotifyClient(app)
+
+    private val _spotifyAccount = MutableStateFlow(spotify.account())
+    /** Compte Spotify : clé configurée, connecté, nom. */
+    val spotifyAccount: StateFlow<SpotifyAccount> = _spotifyAccount.asStateFlow()
+    private val _spotifyMessage = MutableStateFlow<String?>(null)
+    /** Dernier message du panneau Spotify (lecture lancée, erreur…). */
+    val spotifyMessage: StateFlow<String?> = _spotifyMessage.asStateFlow()
 
     private val _apps = MutableStateFlow<Map<String, AppInfo>>(emptyMap())
     /** Nom et vrai logo des applis iPhone qui ont envoyé une notification. */
@@ -134,6 +143,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
                 avoidTolls = settings.avoidTolls,
                 avoidHighways = settings.avoidHighways,
                 buildings3d = settings.buildings3d,
+                map3d = settings.map3d,
                 placeLabels = settings.placeLabels,
                 lyricsEnabled = settings.lyricsEnabled,
                 driverName = settings.driverName,
@@ -253,6 +263,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         if (location) startLocation()
         if (bluetooth) {
             bluetoothGranted = true
+            KeepAliveService.start(getApplication())
             obd.start(viewModelScope)
             ancs.start()
             _state.update { it.copy(tabletName = ancs.tabletName) }
@@ -500,6 +511,91 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(buildings3d = v) }
     }
 
+    fun setMap3d(v: Boolean) {
+        settings.map3d = v
+        _state.update { it.copy(map3d = v) }
+    }
+
+    /** Reconnexion complète avec l'iPhone. */
+    fun reconnectIphone() = ancs.restart()
+
+    // ---------- Spotify ----------
+
+    fun spotifySetClientId(id: String) {
+        spotify.setClientId(id)
+        _spotifyAccount.value = spotify.account()
+    }
+
+    /** Ouvre la page de connexion Spotify ; le retour arrive dans handleSpotifyRedirect. */
+    fun spotifyLogin() {
+        val url = spotify.authorizeUrl()
+        if (url == null) {
+            _spotifyMessage.value = "Colle d’abord ta clé Spotify (Client ID)"
+            return
+        }
+        openUri(url)
+    }
+
+    fun handleSpotifyRedirect(uri: Uri) {
+        viewModelScope.launch {
+            _spotifyMessage.value = "Connexion à Spotify…"
+            val error = withContext(Dispatchers.IO) { runCatching { spotify.handleRedirect(uri) }.getOrElse { "Connexion Spotify impossible" } }
+            _spotifyAccount.value = spotify.account()
+            _spotifyMessage.value = error ?: "Connecté à Spotify"
+        }
+    }
+
+    fun spotifyLogout() {
+        spotify.logout()
+        _spotifyAccount.value = spotify.account()
+    }
+
+    /** Onglets du panneau : "recent", "playlists", "liked". */
+    suspend fun spotifyLibrary(tab: String): List<SpotifyItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            when (tab) {
+                "playlists" -> spotify.playlists()
+                "liked" -> spotify.likedTracks()
+                else -> spotify.recentlyPlayed()
+            }
+        }.getOrDefault(emptyList())
+    }.also { _spotifyAccount.value = spotify.account() }
+
+    suspend fun spotifySearch(query: String): List<SpotifyItem> = withContext(Dispatchers.IO) {
+        runCatching { spotify.search(query) }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Lance un titre / une playlist. Si Spotify ne tourne pas encore sur la tablette, on l'ouvre
+     * puis on réessaie quelques secondes, le temps qu'il apparaisse comme appareil de lecture.
+     */
+    fun spotifyPlay(item: SpotifyItem) {
+        viewModelScope.launch {
+            _spotifyMessage.value = "Lancement de « ${item.title} »…"
+            var result = withContext(Dispatchers.IO) { runCatching { spotify.play(item) }.getOrElse { PlayResult.Error("Réseau indisponible") } }
+            if (result == PlayResult.NoDevice) {
+                _spotifyMessage.value = "Démarrage de Spotify sur la tablette…"
+                launchApp("com.spotify.music")
+                repeat(8) {
+                    if (result != PlayResult.NoDevice) return@repeat
+                    delay(1_500)
+                    result = withContext(Dispatchers.IO) { runCatching { spotify.play(item) }.getOrElse { PlayResult.Error("Réseau indisponible") } }
+                }
+            }
+            _spotifyMessage.value = when (val r = result) {
+                PlayResult.Ok -> "Lecture : ${item.title}"
+                PlayResult.NoDevice -> "Spotify n’est pas ouvert sur la tablette : ouvre-le une fois puis réessaie"
+                is PlayResult.Error -> r.message
+            }
+            delay(800)
+            media.refresh()
+        }
+    }
+
+    fun clearSpotifyMessage() {
+        _spotifyMessage.value = null
+    }
+
     fun setPlaceLabels(v: Boolean) {
         settings.placeLabels = v
         _state.update { it.copy(placeLabels = v) }
@@ -557,6 +653,11 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         } catch (_: Exception) {
         }
     }
+
+    /** Fiche Android d'Opel Dash (batterie sans restriction, démarrage automatique sur HyperOS). */
+    fun openAppDetails() = openIntent(
+        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getApplication<Application>().packageName))
+    )
 
     fun openSettings() = openIntent(Intent(android.provider.Settings.ACTION_SETTINGS))
 
