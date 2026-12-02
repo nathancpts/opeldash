@@ -25,6 +25,7 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.location.LocationComponentActivationOptions
+import org.maplibre.android.location.LocationComponentOptions
 import org.maplibre.android.location.modes.CameraMode
 import org.maplibre.android.location.modes.RenderMode
 import org.maplibre.android.maps.MapLibreMap
@@ -120,6 +121,7 @@ fun LiveMap(
     var follow by remember { mutableStateOf(true) }
     var cameraBearing by remember { mutableStateOf(0.0) }
     var firstFix by remember { mutableStateOf(true) }
+    var lastFixAt by remember { mutableStateOf(0L) }
     val nearbyCallback by rememberUpdatedState(onNearbyPlace)
     val followCallback by rememberUpdatedState(onFollowChange)
 
@@ -166,18 +168,23 @@ fun LiveMap(
     }
 
     // Pastille de la voiture : alimentée par nos positions, pas par un second GPS.
+    // Flèche aux couleurs de l'appli, halo qui pulse doucement, cercle de précision presque invisible.
     LaunchedEffect(map, style, hasLocationPermission) {
         val m = map ?: return@LaunchedEffect
         val s = style ?: return@LaunchedEffect
         if (!hasLocationPermission) return@LaunchedEffect
         runCatching {
             val lc = m.locationComponent
+            val options = puckOptions(context, night)
             if (!lc.isLocationComponentActivated) {
                 lc.activateLocationComponent(
                     LocationComponentActivationOptions.builder(context, s)
+                        .locationComponentOptions(options)
                         .useDefaultLocationEngine(false)
                         .build()
                 )
+            } else {
+                lc.applyStyle(options)
             }
             lc.isLocationComponentEnabled = true
             lc.cameraMode = CameraMode.NONE
@@ -194,9 +201,18 @@ fun LiveMap(
             if (lc.isLocationComponentActivated) lc.forceLocationUpdate(f.toAndroidLocation(moving))
         }
         // La carte ne tourne que quand la voiture roule vraiment : sinon la direction GPS est du bruit.
-        if (moving && f.speedKmh > 10f) cameraBearing = smoothAngle(cameraBearing, f.bearing.toDouble(), 0.5)
+        if (moving && f.speedKmh > 10f) cameraBearing = smoothAngle(cameraBearing, f.bearing.toDouble(), 0.55)
+        val now = android.os.SystemClock.elapsedRealtime()
+        val sinceLast = (now - lastFixAt).coerceIn(250L, 1_200L)
+        lastFixAt = now
         if (!follow) return@LaunchedEffect
-        val zoom = if (f.speedKmh > 80f) DRIVE_ZOOM - 1.5 else if (f.speedKmh > 50f) DRIVE_ZOOM - 0.7 else DRIVE_ZOOM
+        // Zoom selon la vitesse : on voit plus loin sur voie rapide.
+        val zoom = when {
+            f.speedKmh > 100f -> DRIVE_ZOOM - 1.8
+            f.speedKmh > 70f -> DRIVE_ZOOM - 1.2
+            f.speedKmh > 45f -> DRIVE_ZOOM - 0.6
+            else -> DRIVE_ZOOM
+        }
         val position = CameraPosition.Builder()
             .target(LatLng(f.lat, f.lon))
             .zoom(zoom)
@@ -208,7 +224,8 @@ fun LiveMap(
             m.moveCamera(CameraUpdateFactory.newCameraPosition(position))
             firstFix = false
         } else {
-            m.animateCamera(CameraUpdateFactory.newCameraPosition(position), 900)
+            // Glissement linéaire sur la durée entre deux positions : la carte avance en continu, sans à-coups.
+            m.easeCamera(CameraUpdateFactory.newCameraPosition(position), (sinceLast + 80).toInt(), false)
         }
     }
 
@@ -262,6 +279,25 @@ fun LiveMap(
     }
 
     AndroidView(factory = { mapView }, modifier = modifier)
+}
+
+/** Apparence de la pastille de la voiture. */
+private fun puckOptions(context: android.content.Context, night: Boolean): LocationComponentOptions {
+    val accent = android.graphics.Color.parseColor(if (night) "#5AC8FA" else "#2F6BFF")
+    return LocationComponentOptions.builder(context)
+        .foregroundTintColor(accent)
+        .foregroundStaleTintColor(accent)
+        .bearingTintColor(accent)
+        .backgroundTintColor(android.graphics.Color.WHITE)
+        .backgroundStaleTintColor(android.graphics.Color.WHITE)
+        .accuracyColor(accent)
+        .accuracyAlpha(0.08f)
+        .enableStaleState(false)
+        .pulseEnabled(true)
+        .pulseColor(accent)
+        .pulseMaxRadius(42f)
+        .pulseFadeEnabled(true)
+        .build()
 }
 
 /** Position de l'appli → format attendu par la pastille de MapLibre. */

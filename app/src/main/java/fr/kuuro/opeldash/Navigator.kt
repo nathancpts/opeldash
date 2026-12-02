@@ -34,7 +34,14 @@ data class NavState(
     val remainingM: Double = 0.0,
     val remainingS: Double = 0.0,
     val arrived: Boolean = false,
+    /** Voiture « collée » à la route pendant le guidage (null si elle s'en écarte). */
+    val snap: RouteSnap? = null,
+    /** Indice du segment du tracé où se trouve la voiture : le tracé déjà parcouru n'est plus dessiné. */
+    val routeIndex: Int = 0,
 )
+
+/** Position de la voiture projetée sur le tracé, avec la direction de la route à cet endroit. */
+data class RouteSnap(val lat: Double, val lon: Double, val bearing: Float, val fixTimeMs: Long)
 
 /**
  * Guidage virage par virage : calcule l'itinéraire, suit la voiture le long du tracé,
@@ -192,6 +199,18 @@ class Navigator(context: Context, private val scope: CoroutineScope) : TextToSpe
             return
         }
 
+        // Accroche à la route : le GPS dérive de quelques mètres, la voiture reste dessinée sur la chaussée.
+        val a = r.shape[best]
+        val b = r.shape[best + 1]
+        val snap = if (bestDistance < 25 && fix.accuracyM < 40f) {
+            RouteSnap(
+                lat = a.lat + bestT * (b.lat - a.lat),
+                lon = a.lon + bestT * (b.lon - a.lon),
+                bearing = bearingOf(a, b),
+                fixTimeMs = fix.timeMs,
+            )
+        } else null
+
         val next = maneuverAt.indices.firstOrNull { maneuverAt[it] > along + 8 } ?: r.maneuvers.lastIndex
         val m = r.maneuvers[next]
         val toManeuver = (maneuverAt[next] - along).coerceAtLeast(0.0)
@@ -210,6 +229,8 @@ class Navigator(context: Context, private val scope: CoroutineScope) : TextToSpe
                 thenType = then,
                 remainingM = remaining,
                 remainingS = r.timeS * (remaining / total),
+                snap = snap,
+                routeIndex = best,
             )
         }
 
@@ -258,6 +279,14 @@ class Navigator(context: Context, private val scope: CoroutineScope) : TextToSpe
             val dx = (b.lon - a.lon) * k
             val dy = (b.lat - a.lat) * 110_540.0
             return sqrt(dx * dx + dy * dy)
+        }
+
+        /** Cap en degrés (0 = nord, 90 = est) pour aller de a vers b. */
+        fun bearingOf(a: GeoPoint, b: GeoPoint): Float {
+            val k = cos(Math.toRadians((a.lat + b.lat) / 2))
+            val dx = (b.lon - a.lon) * k
+            val dy = b.lat - a.lat
+            return ((Math.toDegrees(kotlin.math.atan2(dx, dy)) + 360.0) % 360.0).toFloat()
         }
 
         /** Distance de la voiture au segment [a, b] et position relative (0 = a, 1 = b) de son projeté. */

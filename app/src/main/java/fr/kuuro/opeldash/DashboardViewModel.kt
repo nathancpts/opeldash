@@ -61,6 +61,12 @@ data class DashboardState(
     val driverName: String = "Nathan",
     val homePlace: Place? = null,
     val workPlace: Place? = null,
+    val weather: Weather? = null,
+    /** Appel entrant sur l'iPhone, en train de sonner. */
+    val incomingCall: IosNotification? = null,
+    /** Limitation de vitesse de la route actuelle (null si inconnue). */
+    val speedLimit: Int? = null,
+    val roadName: String? = null,
 ) {
     /** Thème réellement affiché : forcé par l'utilisateur, ou selon le soleil. */
     val dark: Boolean
@@ -85,6 +91,17 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     private val navigator = Navigator(app, viewModelScope)
     private val savedPlaces = SavedPlaces(app)
     private val settings = AppSettings(app)
+    private val appIcons = AppIcons(app)
+
+    private val _apps = MutableStateFlow<Map<String, AppInfo>>(emptyMap())
+    /** Nom et vrai logo des applis iPhone qui ont envoyé une notification. */
+    val apps: StateFlow<Map<String, AppInfo>> = _apps.asStateFlow()
+    private val appLookups = mutableSetOf<String>()
+
+    // Limitation de vitesse : dernière recherche (position, heure), résultat
+    private var limitJob: Job? = null
+    private var limitAt: GpsFix? = null
+    private var limitFoundAtMs = 0L
 
     /** État du guidage (itinéraire, prochaine manœuvre, distance, arrivée). */
     val nav: StateFlow<NavState> = navigator.state
@@ -170,6 +187,19 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
                 delay(10_000)
             }
         }
+        // Météo à la position de la voiture : toutes les 15 min (toutes les 30 s tant qu'elle n'est pas trouvée).
+        viewModelScope.launch {
+            while (true) {
+                val here = lastFix
+                val w = withContext(Dispatchers.IO) {
+                    runCatching {
+                        WeatherClient.fetch(here?.lat ?: SunClock.DEFAULT_LAT, here?.lon ?: SunClock.DEFAULT_LON)
+                    }.getOrNull()
+                }
+                if (w != null) _state.update { it.copy(weather = w) }
+                delay(if (w != null && here != null) 15 * 60 * 1000L else 30_000L)
+            }
+        }
         // Mises à jour : vérifie au démarrage puis toutes les 6 heures.
         viewModelScope.launch {
             while (true) {
@@ -188,7 +218,20 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch { ancs.connected.collect { c -> _state.update { it.copy(iphoneConnected = c) } } }
         viewModelScope.launch { ancs.status.collect { st -> _state.update { it.copy(iphoneStatus = st) } } }
-        viewModelScope.launch { ancs.latest.collect { n -> if (n != null) _state.update { it.copy(notification = n) } } }
+        viewModelScope.launch {
+            ancs.call.collect { c ->
+                _state.update { it.copy(incomingCall = c) }
+                if (c != null) loadAppInfo(c.appId)
+            }
+        }
+        viewModelScope.launch {
+            ancs.latest.collect { n ->
+                if (n != null) {
+                    loadAppInfo(n.appId)
+                    _state.update { it.copy(notification = n) }
+                }
+            }
+        }
     }
 
     fun onPermissions(location: Boolean, bluetooth: Boolean) {
@@ -232,6 +275,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
             if (km < 0.5) _state.update { it.copy(tripKm = it.tripKm + km) }
         }
         if (reliable) lastFix = fix
+        if (reliable) updateSpeedLimit(fix)
 
         _state.update {
             val base = it.copy(fix = fix, hasGpsFix = true, moving = moving || (it.obd.speedKmh ?: 0) > 3)
@@ -241,6 +285,51 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
                 speedSource = SpeedSource.GPS,
                 speedAccuracyKmh = fix.speedAccuracyKmh,
             )
+        }
+    }
+
+    /**
+     * Limitation de vitesse de la route : redemandée tous les 60 m environ (ou toutes les 15 s),
+     * dans le sens de circulation de la voiture. L'ancienne valeur reste affichée 30 s si le réseau coupe.
+     */
+    private fun updateSpeedLimit(fix: GpsFix) {
+        if (limitJob?.isActive == true) return
+        val prev = limitAt
+        val now = System.currentTimeMillis()
+        if (prev != null) {
+            val movedM = haversineKm(prev.lat, prev.lon, fix.lat, fix.lon) * 1000
+            val elapsed = now - prev.timeMs
+            val turned = moving && prev.speedKmh > 10f && fix.speedKmh > 10f && angleDiff(prev.bearing, fix.bearing) > 50f
+            if (movedM < 60 && elapsed < (if (moving) 15_000 else 60_000) && !turned) return
+            if (elapsed < 3_000) return
+        }
+        limitAt = fix.copy(timeMs = now)
+        val heading = if (moving && fix.speedKmh > 10f) fix.bearing else null
+        limitJob = viewModelScope.launch {
+            val road = withContext(Dispatchers.IO) {
+                runCatching { SpeedLimitClient.lookup(fix.lat, fix.lon, heading) }.getOrNull()
+            }
+            if (road != null) {
+                limitFoundAtMs = System.currentTimeMillis()
+                _state.update { it.copy(speedLimit = road.limitKmh, roadName = road.name) }
+            } else if (System.currentTimeMillis() - limitFoundAtMs > 30_000) {
+                _state.update { it.copy(speedLimit = null, roadName = null) }
+            }
+        }
+    }
+
+    private fun angleDiff(a: Float, b: Float): Float {
+        val d = Math.abs(a - b) % 360f
+        return if (d > 180f) 360f - d else d
+    }
+
+    private fun loadAppInfo(bundleId: String) {
+        if (bundleId.isBlank() || bundleId in appLookups) return
+        appLookups += bundleId
+        viewModelScope.launch {
+            val info = withContext(Dispatchers.IO) { runCatching { appIcons.load(bundleId) }.getOrNull() }
+            if (info == null) appLookups -= bundleId // échec réseau : réessayé à la prochaine notification
+            else _apps.update { it + (bundleId to info) }
         }
     }
 
@@ -418,6 +507,8 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Ouvre un écran des réglages Android (accès aux notifications, Bluetooth, voix…). */
     fun openSystem(action: String) = openIntent(Intent(action))
+    fun answerCall() = ancs.answerCall()
+    fun declineCall() = ancs.declineCall()
     fun playPause() = media.playPause()
     fun next() = media.next()
     fun previous() = media.previous()

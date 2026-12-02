@@ -26,9 +26,15 @@ import java.util.UUID
 data class IosNotification(
     val uid: Int,
     val app: String,
+    /** Identifiant de l'appli iPhone (ex. net.whatsapp.WhatsApp), pour retrouver son logo. */
+    val appId: String = "",
     val title: String,
     val message: String,
     val receivedAt: Long,
+    /** Appel entrant (catégorie ANCS « IncomingCall ») : décrochable et refusable depuis la tablette. */
+    val isCall: Boolean = false,
+    val canAnswer: Boolean = false,
+    val canDecline: Boolean = false,
 )
 
 /**
@@ -61,6 +67,13 @@ class AncsClient(private val context: Context) {
 
     private val _latest = MutableStateFlow<IosNotification?>(null)
     val latest: StateFlow<IosNotification?> = _latest
+
+    /** Appel entrant en cours de sonnerie, null sinon. */
+    private val _call = MutableStateFlow<IosNotification?>(null)
+    val call: StateFlow<IosNotification?> = _call
+
+    /** Catégorie et actions possibles de chaque notification, en attendant ses détails. */
+    private val pending = HashMap<Int, Pair<Int, Int>>()
 
     /** Nom Bluetooth de la tablette, à choisir dans Réglages > Bluetooth sur l'iPhone. */
     val tabletName: String?
@@ -167,6 +180,7 @@ class AncsClient(private val context: Context) {
                     ops.clear()
                     busy = false
                     _connected.value = false
+                    _call.value = null
                     _status.value = "iPhone déconnecté"
                     main.postDelayed({ advertise() }, 1_000)
                 }
@@ -232,9 +246,19 @@ class AncsClient(private val context: Context) {
     private fun onNotificationSource(g: BluetoothGatt, v: ByteArray) {
         if (v.size < 8) return
         val eventId = v[0].toInt()
-        val preExisting = (v[1].toInt() and 0x04) != 0
-        if (eventId != EVENT_ADDED || preExisting) return
+        val flags = v[1].toInt() and 0xFF
+        val category = v[2].toInt() and 0xFF
         val uid = v.readIntLe(4)
+        // Appel décroché, refusé ou raccroché : la sonnerie disparaît de l'iPhone.
+        if (eventId == EVENT_REMOVED) {
+            if (_call.value?.uid == uid) _call.value = null
+            return
+        }
+        val preExisting = (flags and 0x04) != 0
+        if (eventId != EVENT_ADDED) return
+        // Un appel qui sonne déjà quand la tablette se connecte est quand même affiché.
+        if (preExisting && category != CATEGORY_INCOMING_CALL) return
+        pending[uid] = category to flags
         val cp = g.getService(ANCS_SERVICE)?.getCharacteristic(CONTROL_POINT) ?: return
         val request = byteArrayOf(
             0x00, // GetNotificationAttributes
@@ -264,14 +288,37 @@ class AncsClient(private val context: Context) {
         }
         dataBuffer.reset()
         val appId = attrs[ATTR_APP_ID.toInt()].orEmpty()
-        _latest.value = IosNotification(
+        val (category, flags) = pending.remove(uid) ?: (0 to 0)
+        val isCall = category == CATEGORY_INCOMING_CALL
+        val notification = IosNotification(
             uid = uid,
             app = APP_NAMES[appId] ?: appId.substringAfterLast('.').replaceFirstChar { it.uppercase() },
+            appId = appId,
             title = attrs[ATTR_TITLE.toInt()].orEmpty(),
             message = attrs[ATTR_MESSAGE.toInt()].orEmpty(),
             receivedAt = System.currentTimeMillis(),
+            isCall = isCall,
+            canAnswer = (flags and FLAG_POSITIVE_ACTION) != 0,
+            canDecline = (flags and FLAG_NEGATIVE_ACTION) != 0,
         )
+        if (isCall) _call.value = notification else _latest.value = notification
+        if (pending.size > 64) pending.clear()
         if (dataBuffer.size() > 4_096) dataBuffer.reset()
+    }
+
+    /** Décroche l'appel entrant (le son reste sur l'iPhone ou sur le Bluetooth de la voiture). */
+    fun answerCall() = callAction(ACTION_POSITIVE)
+
+    /** Refuse l'appel entrant. */
+    fun declineCall() = callAction(ACTION_NEGATIVE)
+
+    private fun callAction(action: Byte) {
+        val call = _call.value ?: return
+        val g = gatt ?: return
+        val cp = g.getService(ANCS_SERVICE)?.getCharacteristic(CONTROL_POINT) ?: return
+        // PerformNotificationAction : CommandID 2, UID (4 octets), ActionID (0 = accepter, 1 = refuser)
+        enqueue { write(g, cp, byteArrayOf(0x02, *call.uid.toBytesLe(), action)) }
+        _call.value = null
     }
 
     private fun subscribe(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
@@ -334,6 +381,12 @@ class AncsClient(private val context: Context) {
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
         private const val EVENT_ADDED = 0
+        private const val EVENT_REMOVED = 2
+        private const val CATEGORY_INCOMING_CALL = 1
+        private const val FLAG_POSITIVE_ACTION = 0x08
+        private const val FLAG_NEGATIVE_ACTION = 0x10
+        private const val ACTION_POSITIVE: Byte = 0
+        private const val ACTION_NEGATIVE: Byte = 1
         private const val ATTR_APP_ID: Byte = 0
         private const val ATTR_TITLE: Byte = 1
         private const val ATTR_MESSAGE: Byte = 3
@@ -341,6 +394,7 @@ class AncsClient(private val context: Context) {
         private val APP_NAMES = mapOf(
             "com.apple.MobileSMS" to "Messages",
             "com.apple.mobilephone" to "Téléphone",
+            "com.apple.facetime" to "FaceTime",
             "com.apple.mobilemail" to "Mail",
             "com.apple.mobilecal" to "Calendrier",
             "net.whatsapp.WhatsApp" to "WhatsApp",
