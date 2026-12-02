@@ -59,6 +59,8 @@ class AncsClient(private val context: Context) {
     private val prefs = context.getSharedPreferences("opeldash_iphone", Context.MODE_PRIVATE)
     private var receiverRegistered = false
     private var connectStartedAt = 0L
+    /** Lien Bluetooth établi avec l'iPhone (même si les notifications ne sont pas encore ouvertes). */
+    private var linkUp = false
     private var directAttempt = false
 
     private var server: BluetoothGattServer? = null
@@ -144,6 +146,7 @@ class AncsClient(private val context: Context) {
         }
         gatt = null
         server = null
+        linkUp = false
         ops.clear()
         busy = false
         dataBuffer.reset()
@@ -178,7 +181,7 @@ class AncsClient(private val context: Context) {
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED, BluetoothDevice.ACTION_ACL_CONNECTED -> {
                     val device = deviceFrom(intent) ?: return
                     if (!_connected.value && isIphone(device)) {
-                        main.postDelayed({ connectTo(device, direct = true) }, 1_000)
+                        main.postDelayed({ connectTo(device, direct = true, force = false) }, 1_000)
                     }
                 }
             }
@@ -228,7 +231,7 @@ class AncsClient(private val context: Context) {
      * elle-même à lui en Bluetooth basse consommation pour lire ses notifications.
      */
     fun connectBondedIphone() {
-        if (_connected.value) return
+        if (_connected.value || linkUp) return
         // Une tentative bloquée depuis plus de 40 s est abandonnée et relancée.
         if (gatt != null && System.currentTimeMillis() - connectStartedAt < 40_000) return
         try {
@@ -238,13 +241,19 @@ class AncsClient(private val context: Context) {
             val phone = bonded.firstOrNull { it.address == saved } ?: bonded.firstOrNull { isIphone(it) } ?: return
             // On alterne connexion directe (rapide) et connexion automatique (attend que l'iPhone soit à portée).
             directAttempt = !directAttempt
-            connectTo(phone, direct = directAttempt)
+            connectTo(phone, direct = directAttempt, force = true)
         } catch (_: SecurityException) {
         }
     }
 
-    private fun connectTo(device: BluetoothDevice, direct: Boolean) {
-        if (_connected.value) return
+    /**
+     * Ouvre le lien avec l'iPhone. Sans [force], ne touche pas à un lien déjà établi ou en cours :
+     * quand notre propre connexion aboutit, Android annonce aussi « iPhone connecté », ce qui ne doit
+     * surtout pas relancer une connexion (sinon elle se coupe elle-même en boucle).
+     */
+    private fun connectTo(device: BluetoothDevice, direct: Boolean, force: Boolean) {
+        if (_connected.value || linkUp) return
+        if (!force && gatt != null && System.currentTimeMillis() - connectStartedAt < 40_000) return
         try {
             gatt?.let {
                 it.disconnect()
@@ -261,7 +270,7 @@ class AncsClient(private val context: Context) {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED && !_connected.value) {
                 // L'iPhone s'est connecté : on ouvre un client GATT sur le même lien pour lire ANCS.
-                main.post { connectTo(device, direct = true) }
+                main.post { connectTo(device, direct = true, force = false) }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 main.post { advertise() }
             }
@@ -278,6 +287,7 @@ class AncsClient(private val context: Context) {
             }
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
+                    linkUp = true
                     _status.value = "iPhone connecté, ouverture des notifications…"
                     prefs.edit().putString(KEY_PHONE, g.device.address).apply()
                     runCatching { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
@@ -286,6 +296,7 @@ class AncsClient(private val context: Context) {
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     runCatching { g.close() }
                     gatt = null
+                    linkUp = false
                     ops.clear()
                     busy = false
                     dataBuffer.reset()
