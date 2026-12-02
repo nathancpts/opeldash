@@ -2,6 +2,7 @@ package fr.kuuro.opeldash.ui
 
 import android.content.Intent
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -14,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
@@ -38,6 +41,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -70,6 +74,8 @@ private const val AUTOKIT = "com.zjinnova.zlink" // À vérifier une fois l'APK 
 fun DashboardScreen(viewModel: DashboardViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val nav by viewModel.nav.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val density = LocalDensity.current
 
     // Recherche de destination : null = simple trajet, "home" / "work" = enregistre aussi l'adresse.
     var searchOpen by remember { mutableStateOf(false) }
@@ -78,6 +84,11 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
         searchSlot = slot
         searchOpen = true
     }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var vehicleOpen by remember { mutableStateOf(false) }
+    var recenter by remember { mutableIntStateOf(0) }
+    var following by remember { mutableStateOf(true) }
+    var nearby by remember { mutableStateOf<NearbyPlace?>(null) }
 
     // Jour = clair, nuit = sombre : bascule au coucher et au lever du soleil.
     SideEffect { Dash.dark = state.isNight }
@@ -90,24 +101,76 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
         showBoot = false
     }
 
-    Box(Modifier.fillMaxSize().background(Dash.background)) {
+    // Zone de la carte réellement visible entre les panneaux : la voiture y est placée, en bas.
+    val cameraPadding = with(density) {
+        doubleArrayOf(
+            (20 + 88 + 16).dp.toPx().toDouble(),
+            (20 + 100 + 16 + 170).dp.toPx().toDouble(),
+            (20 + 380 + 16).dp.toPx().toDouble(),
+            (20 + 88 + 16).dp.toPx().toDouble(),
+        )
+    }
+
+    Box(Modifier.fillMaxSize().background(Dash.MapGround)) {
+        // Carte en fond, sur tout l'écran
+        LiveMap(
+            hasLocationPermission = state.hasLocationPermission,
+            fix = state.fix,
+            moving = state.moving,
+            recenterKey = recenter,
+            night = state.isNight,
+            route = if (nav.active) nav.route else emptyList(),
+            cameraPadding = cameraPadding,
+            onNearbyPlace = { nearby = it },
+            onFollowChange = { following = it },
+            modifier = Modifier.fillMaxSize()
+        )
+        // Fondus en haut et en bas pour que les panneaux se détachent de la carte
+        Box(
+            Modifier.fillMaxWidth().height(170.dp).align(Alignment.TopCenter)
+                .background(Brush.verticalGradient(listOf(Dash.Ground.copy(alpha = 0.85f), Color.Transparent)))
+        )
+        Box(
+            Modifier.fillMaxWidth().height(150.dp).align(Alignment.BottomCenter)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Dash.Ground.copy(alpha = 0.8f))))
+        )
+
         Row(
             Modifier.fillMaxSize().padding(20.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Sidebar(
+                onHome = {
+                    recenter++
+                    searchOpen = false
+                    settingsOpen = false
+                    vehicleOpen = false
+                },
                 onNavigation = { openSearch(null) },
-                onMusic = { viewModel.launchApp(SPOTIFY) },
-                onCarPlay = { viewModel.launchApp(AUTOKIT) },
-                onSettings = viewModel::openSettings,
+                onMusic = { if (!viewModel.launchApp(SPOTIFY)) viewModel.openStore(SPOTIFY) },
+                onCarPlay = {
+                    if (!viewModel.launchApp(AUTOKIT)) {
+                        Toast.makeText(context, "Autokit n’est pas installé : il s’installe avec le boîtier CarPlay Carlinkit.", Toast.LENGTH_LONG).show()
+                    }
+                },
+                onVehicle = { vehicleOpen = true },
+                onSettings = { settingsOpen = true },
             )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 TopRow(state)
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    MapCard(state, nav, viewModel::stopNavigation, Modifier.weight(0.62f).fillMaxHeight())
-                    Column(Modifier.weight(0.38f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        MusicCard(state, viewModel::playPause, viewModel::next, viewModel::previous, Modifier.weight(1f))
-                        VehicleCard(state, Modifier.weight(1f))
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    MapOverlay(
+                        state = state,
+                        nav = nav,
+                        nearby = nearby,
+                        following = following,
+                        onRecenter = { recenter++ },
+                        onStopNav = viewModel::stopNavigation,
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
+                    Column(Modifier.width(380.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        MusicCard(state, viewModel::playPause, viewModel::next, viewModel::previous, Modifier.weight(1.15f))
+                        VehicleCard(state, Modifier.weight(0.85f))
                     }
                 }
                 Dock(
@@ -129,18 +192,27 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
     }
 
     if (searchOpen) {
-        SearchDialog(
-            slot = searchSlot,
-            viewModel = viewModel,
-            onDismiss = { searchOpen = false },
-        )
+        SearchDialog(slot = searchSlot, viewModel = viewModel, onDismiss = { searchOpen = false })
+    }
+    if (settingsOpen) {
+        SettingsDialog(state = state, viewModel = viewModel, onDismiss = { settingsOpen = false })
+    }
+    if (vehicleOpen) {
+        VehicleDialog(state = state, onDismiss = { vehicleOpen = false })
     }
 }
 
 // ---------- Barre latérale ----------
 
 @Composable
-private fun Sidebar(onNavigation: () -> Unit, onMusic: () -> Unit, onCarPlay: () -> Unit, onSettings: () -> Unit) {
+private fun Sidebar(
+    onHome: () -> Unit,
+    onNavigation: () -> Unit,
+    onMusic: () -> Unit,
+    onCarPlay: () -> Unit,
+    onVehicle: () -> Unit,
+    onSettings: () -> Unit,
+) {
     Column(
         Modifier
             .width(88.dp)
@@ -148,22 +220,13 @@ private fun Sidebar(onNavigation: () -> Unit, onMusic: () -> Unit, onCarPlay: ()
             .glass(28.dp)
             .padding(vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Image(
-            painter = painterResource(R.drawable.app_logo),
-            contentDescription = "Logo de l’application",
-            modifier = Modifier
-                .size(56.dp)
-                .shadow(10.dp, RoundedCornerShape(15.dp))
-                .clip(RoundedCornerShape(15.dp))
-        )
-        Spacer(Modifier.height(8.dp))
-        SideButton(Icons.Rounded.Home, "Accueil", selected = true) {}
-        SideButton(Icons.Rounded.Navigation, "Navigation", onClick = onNavigation)
-        SideButton(Icons.Rounded.MusicNote, "Musique", onClick = onMusic)
+        SideButton(Icons.Rounded.Home, "Accueil, recentrer la carte", selected = true, onClick = onHome)
+        SideButton(Icons.Rounded.Navigation, "Où va-t-on ?", onClick = onNavigation)
+        SideButton(Icons.Rounded.MusicNote, "Spotify", onClick = onMusic)
         SideButton(Icons.Rounded.GridView, "CarPlay", onClick = onCarPlay)
-        SideButton(Icons.Rounded.DirectionsCar, "Véhicule") {}
+        SideButton(Icons.Rounded.DirectionsCar, "Véhicule", onClick = onVehicle)
         Spacer(Modifier.weight(1f))
         SideButton(Icons.Rounded.Settings, "Réglages", onClick = onSettings)
     }
@@ -243,9 +306,13 @@ private fun NotificationCard(state: DashboardState, modifier: Modifier) {
                         Text(notif.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Dash.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(notif.message, fontSize = 15.sp, color = Dash.TextSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     } else {
-                        Text("iPhone", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Dash.Text)
                         Text(
-                            if (state.iphoneConnected) "Connecté · aucune notification"
+                            if (state.iphoneConnected) "iPhone · notifications actives" else "iPhone · ${state.iphoneStatus}",
+                            fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Dash.Text,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            if (state.iphoneConnected) "Aucune nouvelle notification"
                             else "Sur l’iPhone : Réglages › Bluetooth › « ${state.tabletName ?: "la tablette"} »",
                             fontSize = 14.sp, color = Dash.TextQuiet, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
@@ -284,24 +351,21 @@ private fun Metric(label: String, value: String, unit: String) {
     }
 }
 
-// ---------- Carte en direct + vitesse ----------
+// ---------- Panneaux posés sur la carte ----------
 
 @Composable
-private fun MapCard(state: DashboardState, nav: NavState, onStopNav: () -> Unit, modifier: Modifier) {
-    var recenter by remember { mutableIntStateOf(0) }
-    var nearby by remember { mutableStateOf<NearbyPlace?>(null) }
-    Box(modifier.clip(RoundedCornerShape(28.dp)).background(Dash.MapGround)) {
-        LiveMap(
-            hasLocationPermission = state.hasLocationPermission,
-            recenterKey = recenter,
-            night = state.isNight,
-            route = if (nav.active) nav.route else emptyList(),
-            onNearbyPlace = { nearby = it },
-            modifier = Modifier.fillMaxSize()
-        )
-
+private fun MapOverlay(
+    state: DashboardState,
+    nav: NavState,
+    nearby: NearbyPlace?,
+    following: Boolean,
+    onRecenter: () -> Unit,
+    onStopNav: () -> Unit,
+    modifier: Modifier,
+) {
+    Box(modifier) {
         Column(
-            Modifier.align(Alignment.TopStart).padding(18.dp),
+            Modifier.align(Alignment.TopStart),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Guidage : prochaine manœuvre, distance, heure d'arrivée
@@ -318,8 +382,7 @@ private fun MapCard(state: DashboardState, nav: NavState, onStopNav: () -> Unit,
                 enter = fadeIn() + slideInVertically { -it },
                 exit = fadeOut(),
             ) {
-                val place = nearby
-                if (place != null) NearbyChip(place)
+                if (nearby != null) NearbyChip(nearby)
             }
         }
 
@@ -327,21 +390,19 @@ private fun MapCard(state: DashboardState, nav: NavState, onStopNav: () -> Unit,
         Row(
             Modifier
                 .align(Alignment.BottomStart)
-                .padding(18.dp)
-                .shadow(18.dp, RoundedCornerShape(24.dp))
-                .clip(RoundedCornerShape(24.dp))
-                .background(Dash.MapOverlay)
-                .border(1.dp, Dash.GlassBorder, RoundedCornerShape(24.dp))
-                .padding(start = 22.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
+                .shadow(18.dp, RoundedCornerShape(26.dp))
+                .clip(RoundedCornerShape(26.dp))
+                .background(Brush.linearGradient(listOf(Dash.GlassA, Dash.GlassB, Dash.GlassC)))
+                .border(1.dp, Dash.GlassBorder, RoundedCornerShape(26.dp))
+                .padding(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Column {
-                Text("${state.speedKmh}", fontSize = 84.sp, fontWeight = FontWeight.ExtraLight, color = Dash.Text, lineHeight = 84.sp)
+                Text("${state.speedKmh}", fontSize = 80.sp, fontWeight = FontWeight.ExtraLight, color = Dash.Text, lineHeight = 80.sp)
                 Text(
                     when (state.speedSource) {
                         SpeedSource.OBD -> "km/h · voiture"
-                        SpeedSource.GPS -> state.speedAccuracyKmh?.let { "km/h · GPS ±%.0f".format(it.coerceAtLeast(1f)) } ?: "km/h · GPS"
+                        SpeedSource.GPS -> "km/h · GPS"
                         SpeedSource.NONE -> "km/h · recherche…"
                     },
                     fontSize = 14.sp, color = Dash.TextQuiet, modifier = Modifier.padding(start = 4.dp)
@@ -349,23 +410,23 @@ private fun MapCard(state: DashboardState, nav: NavState, onStopNav: () -> Unit,
             }
         }
 
-        // Recentrer sur la voiture
+        // Recentrer sur la voiture (bleu plein quand la carte ne suit plus la voiture)
         IconButton(
-            onClick = { recenter++ },
+            onClick = onRecenter,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(18.dp)
-                .size(52.dp)
-                .shadow(12.dp, RoundedCornerShape(26.dp))
-                .clip(RoundedCornerShape(26.dp))
-                .background(Dash.MapOverlay)
-        ) { Icon(Icons.Rounded.Navigation, "Recentrer sur la voiture", tint = Dash.Accent) }
+                .size(56.dp)
+                .shadow(12.dp, CircleShape)
+                .clip(CircleShape)
+                .background(if (following) Dash.MapOverlay else Dash.Accent)
+        ) { Icon(Icons.Rounded.Navigation, "Recentrer sur la voiture", tint = if (following) Dash.Accent else Color.White) }
 
         if (!state.hasLocationPermission) {
             Text(
-                "Autorise la localisation pour afficher la carte",
-                color = Dash.TextQuiet, fontSize = 15.sp,
+                "Autorise la localisation pour afficher ta position",
+                color = Dash.Text, fontSize = 15.sp,
                 modifier = Modifier.align(Alignment.Center)
+                    .clip(RoundedCornerShape(16.dp)).background(Dash.MapOverlay).padding(14.dp)
             )
         }
     }
@@ -878,6 +939,118 @@ private fun DockButton(label: String, icon: ImageVector, selected: Boolean = fal
             Icon(icon, null, tint = if (selected) Color.White else Dash.Text, modifier = Modifier.size(22.dp))
             Text(label, color = if (selected) Color.White else Dash.Text, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
         }
+    }
+}
+
+// ---------- Réglages et véhicule ----------
+
+@Composable
+private fun PanelDialog(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier
+                .width(620.dp)
+                .heightIn(max = 620.dp)
+                .shadow(30.dp, RoundedCornerShape(30.dp))
+                .clip(RoundedCornerShape(30.dp))
+                .background(Dash.Raised)
+                .border(1.dp, Dash.GlassBorder, RoundedCornerShape(30.dp))
+                .verticalScroll(rememberScrollState())
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Dash.Text, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Fermer", tint = Dash.TextQuiet) }
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(title: String, detail: String? = null, onClick: (() -> Unit)? = null, trailing: @Composable (() -> Unit)? = null) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Dash.Track)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Dash.Text)
+            if (detail != null) Text(detail, fontSize = 13.sp, color = Dash.TextQuiet)
+        }
+        if (trailing != null) trailing()
+        else if (onClick != null) Icon(Icons.Rounded.ChevronRight, null, tint = Dash.TextQuiet)
+    }
+}
+
+@Composable
+private fun SettingsDialog(state: DashboardState, viewModel: DashboardViewModel, onDismiss: () -> Unit) {
+    PanelDialog("Réglages", onDismiss) {
+        SettingRow(
+            "Voix du guidage",
+            if (state.voiceEnabled) "Les instructions sont annoncées à voix haute" else "Guidage silencieux",
+            trailing = {
+                Switch(
+                    checked = state.voiceEnabled,
+                    onCheckedChange = { viewModel.setVoiceEnabled(it) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = Dash.Accent)
+                )
+            }
+        )
+        SettingRow(
+            "iPhone",
+            "${state.iphoneStatus} · nom de la tablette : « ${state.tabletName ?: "?"} »",
+            onClick = { viewModel.openSystem(Settings.ACTION_BLUETOOTH_SETTINGS) }
+        )
+        SettingRow(
+            "Musique (accès aux notifications)",
+            if (state.media.sourceApp != null) "Autorisé" else "À autoriser pour afficher Spotify et les paroles",
+            onClick = { viewModel.openSystem(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
+        )
+        SettingRow(
+            "Écran d’accueil par défaut",
+            "Choisir Opel Dash pour qu’il s’ouvre au démarrage",
+            onClick = { viewModel.openSystem(Settings.ACTION_HOME_SETTINGS) }
+        )
+        SettingRow(
+            "Voix française",
+            "Synthèse vocale utilisée par le guidage",
+            onClick = { viewModel.openSystem("com.android.settings.TTS_SETTINGS") }
+        )
+        SettingRow(
+            "GPS",
+            state.fix?.let { "Précision ±${it.accuracyM.toInt()} m" } ?: "Recherche du signal…",
+            onClick = { viewModel.openSystem(Settings.ACTION_LOCATION_SOURCE_SETTINGS) }
+        )
+        SettingRow("Réglages Android", onClick = { viewModel.openSystem(Settings.ACTION_SETTINGS) })
+        Text("Opel Dash v0.6", fontSize = 12.sp, color = Dash.TextQuiet, modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+@Composable
+private fun VehicleDialog(state: DashboardState, onDismiss: () -> Unit) {
+    val obd = state.obd
+    PanelDialog("Véhicule", onDismiss) {
+        SettingRow(
+            "Boîtier OBD2",
+            if (state.obdConnected) "Connecté : données lues en direct dans la voiture"
+            else "Non connecté. Branche le boîtier sous le volant, associe-le dans les réglages Bluetooth " +
+                "de la tablette (nom avec OBD, Vgate, iCar, vLinker ou OBDLink), puis mets le contact."
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.weight(1f)) { SettingRow("Vitesse", "${obd.speedKmh?.toString() ?: "--"} km/h") }
+            Box(Modifier.weight(1f)) { SettingRow("Régime", "${obd.rpm?.toString() ?: "--"} tr/min") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.weight(1f)) { SettingRow("Température moteur", "${obd.coolantC?.toString() ?: "--"} °C") }
+            Box(Modifier.weight(1f)) { SettingRow("Batterie", "${obd.batteryV?.let { "%.1f".format(it) } ?: "--"} V") }
+        }
+        SettingRow("Trajet en cours", "%.1f km · %d min".format(state.tripKm, state.tripMinutes))
     }
 }
 

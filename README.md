@@ -1,4 +1,4 @@
-# Opel Dash — tableau de bord tablette Android (v0.5)
+# Opel Dash — tableau de bord tablette Android (v0.6)
 
 Accueil façon Tesla : carte en direct avec immeubles en 3D, claire le jour et sombre la nuit, vitesse précise, notifications de l'iPhone, musique, données moteur, écran de démarrage avec le logo.
 

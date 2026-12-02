@@ -47,6 +47,10 @@ data class DashboardState(
     val lyrics: List<LyricLine>? = null,
     val lyricIndex: Int = -1,
     val tabletName: String? = null,
+    val iphoneStatus: String = "Démarrage…",
+    val fix: GpsFix? = null,
+    val moving: Boolean = false,
+    val voiceEnabled: Boolean = true,
 )
 
 class DashboardViewModel(app: Application) : AndroidViewModel(app) {
@@ -72,6 +76,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
 
     private var locationJob: Job? = null
     private var smoothedGps: Float? = null
+    private var moving = false
     private var lastFix: GpsFix? = null
     private var tripStartMs = System.currentTimeMillis()
 
@@ -119,6 +124,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 if (bluetoothGranted) {
                     ancs.start()
+                    ancs.connectBondedIphone()
                     _state.update { it.copy(tabletName = ancs.tabletName) }
                 }
                 delay(10_000)
@@ -134,6 +140,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch { ancs.connected.collect { c -> _state.update { it.copy(iphoneConnected = c) } } }
+        viewModelScope.launch { ancs.status.collect { st -> _state.update { it.copy(iphoneStatus = st) } } }
         viewModelScope.launch { ancs.latest.collect { n -> if (n != null) _state.update { it.copy(notification = n) } } }
     }
 
@@ -156,30 +163,36 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Vitesse : priorité au boîtier OBD2 (vitesse mesurée par la voiture, rafraîchie plusieurs fois par seconde).
-     * Sans OBD2 : vitesse GPS lissée (moyenne exponentielle), arrondie, 0 en dessous de 2 km/h pour éviter le flottement à l'arrêt.
+     * Vitesse : priorité au boîtier OBD2 (vitesse mesurée par la voiture, plusieurs fois par seconde).
+     * Sans OBD2 : vitesse GPS lissée. Le GPS « bouge » de quelques km/h même à l'arrêt (surtout à
+     * l'intérieur) : on n'affiche une vitesse qu'à partir de 7 km/h et on revient à 0 sous 4 km/h,
+     * et on ignore les positions imprécises (plus de 25 m d'erreur).
      */
     private fun onGpsFix(fix: GpsFix) {
         navigator.onLocation(fix)
+        val reliable = fix.accuracyM <= 25f
+        val raw = if (reliable) fix.speedKmh else 0f
         val prev = smoothedGps
-        val smoothed = if (prev == null) fix.speedKmh else prev + 0.6f * (fix.speedKmh - prev)
+        val smoothed = if (prev == null) raw else prev + 0.5f * (raw - prev)
         smoothedGps = smoothed
+        if (!moving && smoothed >= 7f) moving = true
+        if (moving && smoothed < 4f) moving = false
 
-        // Distance du trajet : seulement avec une position fiable et en roulant.
+        // Distance du trajet : seulement en roulant, avec une position fiable.
         val last = lastFix
-        if (last != null && fix.accuracyM < 25f && fix.speedKmh > 3f) {
+        if (last != null && reliable && moving) {
             val km = haversineKm(last.lat, last.lon, fix.lat, fix.lon)
             if (km < 0.5) _state.update { it.copy(tripKm = it.tripKm + km) }
         }
-        if (fix.accuracyM < 25f) lastFix = fix
+        if (reliable) lastFix = fix
 
         _state.update {
-            if (isObdSpeedFresh(it.obd)) it.copy(hasGpsFix = true)
-            else it.copy(
-                speedKmh = if (smoothed < 2f) 0 else smoothed.roundToInt(),
+            val base = it.copy(fix = fix, hasGpsFix = true, moving = moving || (it.obd.speedKmh ?: 0) > 3)
+            if (isObdSpeedFresh(it.obd)) base
+            else base.copy(
+                speedKmh = if (moving) smoothed.roundToInt() else 0,
                 speedSource = SpeedSource.GPS,
                 speedAccuracyKmh = fix.speedAccuracyKmh,
-                hasGpsFix = true,
             )
         }
     }
@@ -259,6 +272,26 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshMedia() = media.refresh()
+
+    // ---------- Réglages ----------
+
+    fun setVoiceEnabled(enabled: Boolean) {
+        navigator.voiceEnabled = enabled
+        _state.update { it.copy(voiceEnabled = enabled) }
+    }
+
+    /** Ouvre la fiche d'une appli dans le Play Store (pour installer Spotify, par exemple). */
+    fun openStore(packageName: String) {
+        val ctx = getApplication<Application>()
+        try {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            openUri("https://play.google.com/store/apps/details?id=$packageName")
+        }
+    }
+
+    /** Ouvre un écran des réglages Android (accès aux notifications, Bluetooth, voix…). */
+    fun openSystem(action: String) = openIntent(Intent(action))
     fun playPause() = media.playPause()
     fun next() = media.next()
     fun previous() = media.previous()

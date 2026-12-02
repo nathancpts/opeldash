@@ -16,9 +16,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import android.location.Location
 import fr.kuuro.opeldash.GeoPoint
+import fr.kuuro.opeldash.GpsFix
 import kotlinx.coroutines.delay
 import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.location.LocationComponentActivationOptions
 import org.maplibre.android.location.modes.CameraMode
@@ -29,6 +33,7 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillExtrusionLayer
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
@@ -48,13 +53,14 @@ import org.maplibre.geojson.Point
 private const val MAP_STYLE_DAY = "https://tiles.openfreemap.org/styles/positron"
 private const val MAP_STYLE_NIGHT = "https://tiles.openfreemap.org/styles/dark"
 private const val DRIVE_ZOOM = 16.5
-private const val DRIVE_TILT = 55.0
+private const val DRIVE_TILT = 60.0
 
 private const val LAYER_BUILDINGS = "opeldash-buildings-3d"
 private const val LAYER_POI_DOT = "opeldash-poi-dot"
 private const val LAYER_POI_LABEL = "opeldash-poi-label"
 private const val LAYER_PARK_LABEL = "opeldash-park-label"
 private const val SOURCE_ROUTE = "opeldash-route"
+private const val LAYER_ROUTE_GLOW = "opeldash-route-glow"
 private const val LAYER_ROUTE_CASING = "opeldash-route-casing"
 private const val LAYER_ROUTE = "opeldash-route-line"
 
@@ -79,15 +85,26 @@ private val PLACE_KINDS = linkedMapOf(
 /** Lieu remarquable à côté de la voiture (parc, monument, musée…). */
 data class NearbyPlace(val name: String, val kind: String, val classKey: String)
 
-/** Carte en direct : suit la voiture, inclinée, immeubles en 3D, noms des parcs et monuments. */
+/**
+ * Carte en direct : suit la voiture, inclinée, immeubles en 3D, noms des parcs et monuments.
+ *
+ * La caméra est pilotée ici à partir des positions déjà filtrées par l'appli (pas par le suivi
+ * automatique de MapLibre) : zoom fixe, direction de la carte figée quand la voiture est arrêtée
+ * ou roule très lentement, pour qu'elle ne tourne pas dans tous les sens à cause du bruit GPS.
+ * Un geste sur la carte (glisser, pincer) met le suivi en pause ; « recentrer » le reprend.
+ */
 @SuppressLint("MissingPermission")
 @Composable
 fun LiveMap(
     hasLocationPermission: Boolean,
+    fix: GpsFix?,
+    moving: Boolean,
     recenterKey: Int,
     night: Boolean,
     route: List<GeoPoint>,
+    cameraPadding: DoubleArray,
     onNearbyPlace: (NearbyPlace?) -> Unit,
+    onFollowChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -98,7 +115,11 @@ fun LiveMap(
     }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
+    var follow by remember { mutableStateOf(true) }
+    var cameraBearing by remember { mutableStateOf(0.0) }
+    var firstFix by remember { mutableStateOf(true) }
     val nearbyCallback by rememberUpdatedState(onNearbyPlace)
+    val followCallback by rememberUpdatedState(onFollowChange)
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -115,12 +136,25 @@ fun LiveMap(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Charge le style du moment, et le recharge à chaque passage jour / nuit.
-    LaunchedEffect(night) {
+    // Carte prête : réglages, et un geste de l'utilisateur met le suivi en pause.
+    LaunchedEffect(Unit) {
         mapView.getMapAsync { m ->
             m.uiSettings.isLogoEnabled = false
             m.uiSettings.isCompassEnabled = false
             m.uiSettings.isAttributionEnabled = true
+            m.uiSettings.isRotateGesturesEnabled = false
+            m.addOnCameraMoveStartedListener { reason ->
+                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                    follow = false
+                    followCallback(false)
+                }
+            }
+        }
+    }
+
+    // Charge le style du moment, et le recharge à chaque passage jour / nuit.
+    LaunchedEffect(night) {
+        mapView.getMapAsync { m ->
             m.setStyle(Style.Builder().fromUri(if (night) MAP_STYLE_NIGHT else MAP_STYLE_DAY)) { s ->
                 addCityLayers(s, night)
                 map = m
@@ -129,24 +163,51 @@ fun LiveMap(
         }
     }
 
-    // Active le suivi dès que la carte et la permission sont prêtes.
+    // Pastille de la voiture : alimentée par nos positions, pas par un second GPS.
     LaunchedEffect(map, style, hasLocationPermission) {
         val m = map ?: return@LaunchedEffect
         val s = style ?: return@LaunchedEffect
         if (!hasLocationPermission) return@LaunchedEffect
-        val lc = m.locationComponent
-        if (!lc.isLocationComponentActivated) {
-            lc.activateLocationComponent(
-                LocationComponentActivationOptions.builder(context, s)
-                    .useDefaultLocationEngine(true)
-                    .build()
-            )
+        runCatching {
+            val lc = m.locationComponent
+            if (!lc.isLocationComponentActivated) {
+                lc.activateLocationComponent(
+                    LocationComponentActivationOptions.builder(context, s)
+                        .useDefaultLocationEngine(false)
+                        .build()
+                )
+            }
+            lc.isLocationComponentEnabled = true
+            lc.cameraMode = CameraMode.NONE
+            lc.renderMode = RenderMode.GPS
         }
-        lc.isLocationComponentEnabled = true
-        lc.renderMode = RenderMode.GPS
-        lc.cameraMode = CameraMode.TRACKING_GPS
-        lc.zoomWhileTracking(DRIVE_ZOOM)
-        lc.tiltWhileTracking(DRIVE_TILT)
+    }
+
+    // À chaque position : déplace la pastille et, si le suivi est actif, la caméra.
+    LaunchedEffect(map, fix) {
+        val m = map ?: return@LaunchedEffect
+        val f = fix ?: return@LaunchedEffect
+        runCatching {
+            val lc = m.locationComponent
+            if (lc.isLocationComponentActivated) lc.forceLocationUpdate(f.toAndroidLocation(moving))
+        }
+        // La carte ne tourne que quand la voiture roule vraiment : sinon la direction GPS est du bruit.
+        if (moving && f.speedKmh > 10f) cameraBearing = smoothAngle(cameraBearing, f.bearing.toDouble(), 0.5)
+        if (!follow) return@LaunchedEffect
+        val zoom = if (f.speedKmh > 80f) DRIVE_ZOOM - 1.5 else if (f.speedKmh > 50f) DRIVE_ZOOM - 0.7 else DRIVE_ZOOM
+        val position = CameraPosition.Builder()
+            .target(LatLng(f.lat, f.lon))
+            .zoom(zoom)
+            .tilt(DRIVE_TILT)
+            .bearing(cameraBearing)
+            .padding(cameraPadding[0], cameraPadding[1], cameraPadding[2], cameraPadding[3])
+            .build()
+        if (firstFix) {
+            m.moveCamera(CameraUpdateFactory.newCameraPosition(position))
+            firstFix = false
+        } else {
+            m.animateCamera(CameraUpdateFactory.newCameraPosition(position), 900)
+        }
     }
 
     // Tracé de l'itinéraire : mis à jour à chaque nouveau calcul (et après chaque changement de style).
@@ -161,14 +222,20 @@ fun LiveMap(
         }
     }
 
-    // Bouton « recentrer » : reprend le suivi après un déplacement manuel de la carte.
+    // Bouton « recentrer » : reprend le suivi tout de suite.
     LaunchedEffect(recenterKey) {
-        val lc = map?.locationComponent ?: return@LaunchedEffect
-        if (lc.isLocationComponentActivated) {
-            lc.cameraMode = CameraMode.TRACKING_GPS
-            lc.zoomWhileTracking(DRIVE_ZOOM)
-            lc.tiltWhileTracking(DRIVE_TILT)
-        }
+        if (recenterKey == 0) return@LaunchedEffect
+        follow = true
+        followCallback(true)
+        val m = map ?: return@LaunchedEffect
+        val f = fix ?: return@LaunchedEffect
+        m.animateCamera(
+            CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder().target(LatLng(f.lat, f.lon)).zoom(DRIVE_ZOOM).tilt(DRIVE_TILT).bearing(cameraBearing)
+                    .padding(cameraPadding[0], cameraPadding[1], cameraPadding[2], cameraPadding[3]).build()
+            ),
+            700
+        )
     }
 
     // Toutes les 3 s : cherche un parc ou un monument affiché autour de la voiture.
@@ -181,6 +248,26 @@ fun LiveMap(
     }
 
     AndroidView(factory = { mapView }, modifier = modifier)
+}
+
+/** Position de l'appli → format attendu par la pastille de MapLibre. */
+private fun GpsFix.toAndroidLocation(moving: Boolean): Location = Location("opeldash").apply {
+    latitude = lat
+    longitude = lon
+    accuracy = accuracyM
+    time = System.currentTimeMillis()
+    if (moving) {
+        bearing = this@toAndroidLocation.bearing
+        speed = speedKmh / 3.6f
+    }
+}
+
+/** Rapproche un angle d'un autre par le plus court chemin (évite les tours complets à 359° → 0°). */
+private fun smoothAngle(from: Double, to: Double, factor: Double): Double {
+    var diff = (to - from) % 360.0
+    if (diff > 180) diff -= 360.0
+    if (diff < -180) diff += 360.0
+    return (from + diff * factor + 360.0) % 360.0
 }
 
 /** Lieu remarquable le plus proche visible à l'écran autour de la voiture (rayon ~180 px), ou null. */
@@ -223,13 +310,47 @@ private fun addCityLayers(style: Style, night: Boolean) {
     val accent = if (night) "#5AC8FA" else "#2F6BFF"
     val parkColor = if (night) "#7DF0B2" else "#2E7D4F"
 
-    // Tracé de l'itinéraire : liseré clair + ligne de couleur, sous les immeubles 3D
+    // Les bâtiments plats du style sont remplacés par nos immeubles en relief.
+    style.layers.filterIsInstance<FillLayer>()
+        .filter { runCatching { it.sourceLayer }.getOrNull() == "building" }
+        .forEach { it.setProperties(PropertyFactory.visibility(Property.NONE)) }
+
+    // Immeubles en 3D à leur hauteur réelle (10 m par défaut), discrets pour laisser lire les rues
+    runCatching {
+        val buildings = FillExtrusionLayer(LAYER_BUILDINGS, sourceId)
+            .withSourceLayer("building")
+            .withProperties(
+                PropertyFactory.fillExtrusionColor(if (night) "#1C2840" else "#E4E9F0"),
+                PropertyFactory.fillExtrusionOpacity(if (night) 0.75f else 0.85f),
+                PropertyFactory.fillExtrusionHeight(
+                    Expression.coalesce(Expression.get("render_height"), Expression.literal(10))
+                ),
+                PropertyFactory.fillExtrusionBase(
+                    Expression.coalesce(Expression.get("render_min_height"), Expression.literal(0))
+                ),
+                PropertyFactory.fillExtrusionVerticalGradient(true),
+            )
+        buildings.minZoom = 14.5f
+        style.addLayer(buildings)
+    }
+
+    // Tracé de l'itinéraire, au-dessus des immeubles : halo, liseré, ligne de couleur
     runCatching {
         style.addSource(GeoJsonSource(SOURCE_ROUTE))
         style.addLayer(
+            LineLayer(LAYER_ROUTE_GLOW, SOURCE_ROUTE).withProperties(
+                PropertyFactory.lineColor(accent),
+                PropertyFactory.lineWidth(22f),
+                PropertyFactory.lineOpacity(0.25f),
+                PropertyFactory.lineBlur(8f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            )
+        )
+        style.addLayer(
             LineLayer(LAYER_ROUTE_CASING, SOURCE_ROUTE).withProperties(
                 PropertyFactory.lineColor(if (night) "#0B1220" else "#FFFFFF"),
-                PropertyFactory.lineWidth(14f),
+                PropertyFactory.lineWidth(13f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
             )
@@ -237,29 +358,11 @@ private fun addCityLayers(style: Style, night: Boolean) {
         style.addLayer(
             LineLayer(LAYER_ROUTE, SOURCE_ROUTE).withProperties(
                 PropertyFactory.lineColor(accent),
-                PropertyFactory.lineWidth(9f),
+                PropertyFactory.lineWidth(8f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
             )
         )
-    }
-
-    // Immeubles en 3D, hauteur réelle (12 m par défaut)
-    runCatching {
-        val buildings = FillExtrusionLayer(LAYER_BUILDINGS, sourceId)
-            .withSourceLayer("building")
-            .withProperties(
-                PropertyFactory.fillExtrusionColor(if (night) "#24365A" else "#F4F6FA"),
-                PropertyFactory.fillExtrusionOpacity(if (night) 0.85f else 0.92f),
-                PropertyFactory.fillExtrusionHeight(
-                    Expression.coalesce(Expression.get("render_height"), Expression.literal(12))
-                ),
-                PropertyFactory.fillExtrusionBase(
-                    Expression.coalesce(Expression.get("render_min_height"), Expression.literal(0))
-                ),
-            )
-        buildings.minZoom = 14f
-        style.addLayer(buildings)
     }
 
     // Filtre : seulement les catégories de PLACE_KINDS (classe ou sous-classe)

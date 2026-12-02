@@ -55,6 +55,10 @@ class AncsClient(private val context: Context) {
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected
 
+    /** Où en est la connexion, en clair, pour l'afficher sur la carte iPhone. */
+    private val _status = MutableStateFlow("Démarrage…")
+    val status: StateFlow<String> = _status
+
     private val _latest = MutableStateFlow<IosNotification?>(null)
     val latest: StateFlow<IosNotification?> = _latest
 
@@ -65,10 +69,10 @@ class AncsClient(private val context: Context) {
     /** Démarre l'écoute. Sans effet si elle tourne déjà ; à rappeler si le Bluetooth était éteint. */
     fun start() {
         if (server != null) return
-        if (Build.VERSION.SDK_INT < 31) return // la sollicitation de service BLE demande Android 12
+        if (Build.VERSION.SDK_INT < 31) { _status.value = "Android 12 minimum requis"; return }
         val mgr = manager ?: return
-        val adapter = mgr.adapter ?: return
-        if (!adapter.isEnabled) return
+        val adapter = mgr.adapter ?: run { _status.value = "Pas de Bluetooth sur cet appareil"; return }
+        if (!adapter.isEnabled) { _status.value = "Bluetooth de la tablette éteint"; return }
         try {
             server = mgr.openGattServer(context, serverCallback)
             advertise()
@@ -109,7 +113,34 @@ class AncsClient(private val context: Context) {
         _connected.value = false
     }
 
-    private val advertiseCallback = object : AdvertiseCallback() {}
+    private val advertiseCallback = object : AdvertiseCallback() {
+        override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
+            if (!_connected.value && gatt == null) _status.value = "En attente de l’iPhone"
+        }
+
+        override fun onStartFailure(errorCode: Int) {
+            // 3 = annonce déjà en cours : pas une erreur.
+            if (errorCode != AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED) _status.value = "Annonce Bluetooth refusée par la tablette (code $errorCode)"
+        }
+    }
+
+    /**
+     * Si l'iPhone est déjà associé à la tablette (Réglages Bluetooth), la tablette se connecte
+     * elle-même à lui en Bluetooth basse consommation pour lire ses notifications.
+     */
+    fun connectBondedIphone() {
+        if (gatt != null || _connected.value) return
+        try {
+            val phone = manager?.adapter?.bondedDevices?.firstOrNull { d ->
+                val name = d.name?.lowercase().orEmpty()
+                name.contains("iphone") ||
+                    d.bluetoothClass?.majorDeviceClass == android.bluetooth.BluetoothClass.Device.Major.PHONE
+            } ?: return
+            _status.value = "Connexion à ${phone.name ?: "l’iPhone"}…"
+            gatt = phone.connectGatt(context, true, clientCallback, BluetoothDevice.TRANSPORT_LE)
+        } catch (_: SecurityException) {
+        }
+    }
 
     private val serverCallback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
@@ -126,13 +157,17 @@ class AncsClient(private val context: Context) {
 
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             when (newState) {
-                BluetoothProfile.STATE_CONNECTED -> main.postDelayed({ g.discoverServices() }, 600)
+                BluetoothProfile.STATE_CONNECTED -> {
+                    _status.value = "iPhone connecté, ouverture des notifications…"
+                    main.postDelayed({ g.discoverServices() }, 600)
+                }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     g.close()
                     if (gatt == g) gatt = null
                     ops.clear()
                     busy = false
                     _connected.value = false
+                    _status.value = "iPhone déconnecté"
                     main.postDelayed({ advertise() }, 1_000)
                 }
             }
@@ -142,6 +177,7 @@ class AncsClient(private val context: Context) {
             val service = g.getService(ANCS_SERVICE)
             if (service == null) {
                 // ANCS n'apparaît qu'une fois le lien chiffré : on demande l'association puis on réessaie.
+                _status.value = "Association… accepte la demande sur l’iPhone"
                 if (g.device.bondState == BluetoothDevice.BOND_NONE) g.device.createBond()
                 main.postDelayed({ g.discoverServices() }, 3_000)
                 return
@@ -155,12 +191,16 @@ class AncsClient(private val context: Context) {
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 // Souvent : association en cours. On recommence un peu plus tard.
+                _status.value = "Autorise les notifications sur l’iPhone (code $status)"
                 ops.clear()
                 busy = false
                 main.postDelayed({ g.discoverServices() }, 3_000)
                 return
             }
-            if (d.characteristic.uuid == NOTIFICATION_SOURCE) _connected.value = true
+            if (d.characteristic.uuid == NOTIFICATION_SOURCE) {
+                _connected.value = true
+                _status.value = "Notifications actives"
+            }
             next()
         }
 
