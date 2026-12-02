@@ -1,4 +1,4 @@
-# Opel Dash — tableau de bord tablette Android (v0.7)
+# Opel Dash — tableau de bord tablette Android (v0.9)
 
 Accueil façon Tesla : carte en direct avec immeubles en 3D, claire le jour et sombre la nuit, vitesse précise, notifications de l'iPhone, musique, données moteur, écran de démarrage avec le logo.
 
@@ -62,6 +62,19 @@ MapLibre avec les cartes gratuites OpenFreeMap (OpenStreetMap, sans clé ni comp
 - Noms des parcs, jardins, monuments, musées, châteaux, lieux de culte, stades, théâtres…
 - Étiquette « À proximité » en haut de la carte quand tu passes à côté d'un de ces lieux.
 Il faut une connexion Internet (SIM de la tablette ou partage de connexion de l'iPhone).
+
+## Nouveautés v0.9
+
+- **Paysage et portrait** : la tablette suit sa rotation ; en portrait, la barre de boutons passe en bas.
+- **Guidage en haut à gauche** : flèche, distance, rue et heure d'arrivée remplacent le bloc Trajet pendant le guidage.
+  La voiture reste collée à la route et seule la partie du tracé encore à parcourir est dessinée.
+- **Limitations de vitesse** : panneau rond lu dans OpenStreetMap (serveur Valhalla, fonction `locate`), dans le sens
+  de circulation. Au-delà, le bloc vitesse passe au rouge et pulse. Rien n'est affiché si la limite n'est pas renseignée.
+- **Météo** (Open-Meteo, sans clé) à côté de l'heure, mise à jour toutes les 15 min.
+- **Notifications iPhone** : bulle sombre en haut au milieu pendant 9 s, avec le vrai logo de l'appli (annuaire App Store).
+- **Appels** : carte « Appel entrant » avec Décrocher / Refuser (ANCS). Le son reste sur l'iPhone ou le Bluetooth de la voiture.
+- **Musique** : carte plus fine ; glisser vers la gauche pour les paroles.
+- **Démarrage** animé : ligne d'horizon, logo qui se retourne, anneau d'allumage, état des connexions.
 
 ## Si Android Studio ne trouve pas Gradle
 Réglages > Build, Execution, Deployment > Build Tools > Gradle > « Use Gradle from : gradle-wrapper.properties ».
