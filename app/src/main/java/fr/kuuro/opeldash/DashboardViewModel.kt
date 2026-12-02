@@ -70,6 +70,10 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     /** État du guidage (itinéraire, prochaine manœuvre, distance, arrivée). */
     val nav: StateFlow<NavState> = navigator.state
 
+    private val _update = MutableStateFlow(UpdateState())
+    /** Mise à jour disponible sur GitHub, téléchargement en cours… */
+    val update: StateFlow<UpdateState> = _update.asStateFlow()
+
     private var bluetoothGranted = false
     private var lyricsKey: String? = null
     private val lyricsCache = HashMap<String, List<LyricLine>?>()
@@ -128,6 +132,13 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(tabletName = ancs.tabletName) }
                 }
                 delay(10_000)
+            }
+        }
+        // Mises à jour : vérifie au démarrage puis toutes les 6 heures.
+        viewModelScope.launch {
+            while (true) {
+                checkForUpdate()
+                delay(6 * 60 * 60 * 1000L)
             }
         }
         viewModelScope.launch { obd.connected.collect { c -> _state.update { it.copy(obdConnected = c) } } }
@@ -272,6 +283,45 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshMedia() = media.refresh()
+
+    // ---------- Mise à jour ----------
+
+    fun checkForUpdate() {
+        if (_update.value.checking || _update.value.downloading) return
+        viewModelScope.launch {
+            _update.update { it.copy(checking = true, message = null) }
+            val remote = withContext(Dispatchers.IO) { runCatching { Updater.latestVersionCode() }.getOrNull() }
+            _update.update {
+                when {
+                    remote == null -> it.copy(checking = false, available = false, message = "Impossible de vérifier (connexion ou dépôt GitHub privé)")
+                    remote > BuildConfig.VERSION_CODE -> it.copy(checking = false, available = true, remoteVersion = remote, message = null)
+                    else -> it.copy(checking = false, available = false, remoteVersion = remote, message = "Tu as la dernière version")
+                }
+            }
+        }
+    }
+
+    fun installUpdate() {
+        val ctx = getApplication<Application>()
+        if (!Updater.canInstall(ctx)) {
+            _update.update { it.copy(message = "Autorise Opel Dash à installer des applis, puis touche à nouveau Mettre à jour") }
+            Updater.openInstallPermission(ctx)
+            return
+        }
+        if (_update.value.downloading) return
+        viewModelScope.launch {
+            _update.update { it.copy(downloading = true, progress = 0f, message = null) }
+            val file = withContext(Dispatchers.IO) {
+                runCatching { Updater.download(ctx) { p -> _update.update { it.copy(progress = p) } } }.getOrNull()
+            }
+            if (file == null) {
+                _update.update { it.copy(downloading = false, message = "Téléchargement impossible, réessaie") }
+                return@launch
+            }
+            _update.update { it.copy(downloading = false, progress = 1f) }
+            Updater.install(ctx, file)
+        }
+    }
 
     // ---------- Réglages ----------
 

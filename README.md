@@ -1,6 +1,15 @@
-# Opel Dash — tableau de bord tablette Android (v0.6)
+# Opel Dash — tableau de bord tablette Android (v0.7)
 
 Accueil façon Tesla : carte en direct avec immeubles en 3D, claire le jour et sombre la nuit, vitesse précise, notifications de l'iPhone, musique, données moteur, écran de démarrage avec le logo.
+
+## Mises à jour
+- Chaque envoi de code sur GitHub compile l'appli et publie une « release » avec l'APK.
+- Dans l'appli : Réglages > Mise à jour > « Mettre à jour » télécharge et installe la nouvelle version
+  (une pastille rouge apparaît sur la roue dentée quand une version est disponible).
+- La première fois, Android demande d'autoriser Opel Dash à installer des applis.
+- Le dépôt GitHub doit être public pour que la tablette puisse télécharger sans mot de passe.
+- Toutes les versions sont signées avec la même clé (`app/opeldash.keystore`) : ne pas la supprimer,
+  sinon il faudrait désinstaller l'appli pour installer la suivante.
 
 ## Lancer le projet
 1. Ouvrir le dossier `OpelDash` dans Android Studio (il télécharge Gradle et propose de mettre les versions à jour).

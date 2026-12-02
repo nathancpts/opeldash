@@ -4,6 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Numéro de compilation GitHub : chaque nouvelle version a un numéro plus grand, ce qui permet la mise à jour.
+val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+
 android {
     namespace = "fr.kuuro.opeldash"
     compileSdk = 35
@@ -12,13 +15,31 @@ android {
         applicationId = "fr.kuuro.opeldash"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6"
+        versionCode = 100 + buildNumber
+        versionName = "0.7.$buildNumber"
+        // Processeur de la Redmi Pad 2 Pro (et de presque toutes les tablettes récentes) : APK bien plus léger.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+
+    // Clé de signature fixe : obligatoire pour qu'une nouvelle version s'installe par-dessus l'ancienne.
+    signingConfigs {
+        create("opeldash") {
+            storeFile = file("opeldash.keystore")
+            storePassword = "opeldash"
+            keyAlias = "opeldash"
+            keyPassword = "opeldash"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("opeldash")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("opeldash")
         }
     }
     compileOptions {
@@ -30,6 +51,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

@@ -52,12 +52,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fr.kuuro.opeldash.BuildConfig
 import fr.kuuro.opeldash.DashboardState
 import fr.kuuro.opeldash.DashboardViewModel
 import fr.kuuro.opeldash.NavState
 import fr.kuuro.opeldash.Place
 import fr.kuuro.opeldash.R
 import fr.kuuro.opeldash.SpeedSource
+import fr.kuuro.opeldash.UpdateState
 import kotlinx.coroutines.delay
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -74,6 +76,7 @@ private const val AUTOKIT = "com.zjinnova.zlink" // À vérifier une fois l'APK 
 fun DashboardScreen(viewModel: DashboardViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val nav by viewModel.nav.collectAsStateWithLifecycle()
+    val update by viewModel.update.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val density = LocalDensity.current
 
@@ -107,7 +110,7 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
             (20 + 88 + 16).dp.toPx().toDouble(),
             (20 + 100 + 16 + 170).dp.toPx().toDouble(),
             (20 + 380 + 16).dp.toPx().toDouble(),
-            (20 + 88 + 16).dp.toPx().toDouble(),
+            20.dp.toPx().toDouble(),
         )
     }
 
@@ -155,6 +158,7 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
                 },
                 onVehicle = { vehicleOpen = true },
                 onSettings = { settingsOpen = true },
+                updateAvailable = update.available,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 TopRow(state)
@@ -169,20 +173,18 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
                         modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                     Column(Modifier.width(380.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        MusicCard(state, viewModel::playPause, viewModel::next, viewModel::previous, Modifier.weight(1.15f))
-                        VehicleCard(state, Modifier.weight(0.85f))
+                        MusicCard(
+                            state = state,
+                            onPlayPause = viewModel::playPause,
+                            onNext = viewModel::next,
+                            onPrevious = viewModel::previous,
+                            onVolumeDown = viewModel::volumeDown,
+                            onVolumeUp = viewModel::volumeUp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        VehicleCard(state, onClick = { vehicleOpen = true })
                     }
                 }
-                Dock(
-                    state = state,
-                    navigating = nav.active || nav.computing,
-                    onRoute = { if (nav.active || nav.computing) viewModel.stopNavigation() else openSearch(null) },
-                    onHome = { if (!viewModel.navigateSaved("home")) openSearch("home") },
-                    onWork = { if (!viewModel.navigateSaved("work")) openSearch("work") },
-                    onFuel = viewModel::navigateToFuel,
-                    onVolumeDown = viewModel::volumeDown,
-                    onVolumeUp = viewModel::volumeUp,
-                )
             }
         }
 
@@ -192,10 +194,15 @@ fun DashboardScreen(viewModel: DashboardViewModel) {
     }
 
     if (searchOpen) {
-        SearchDialog(slot = searchSlot, viewModel = viewModel, onDismiss = { searchOpen = false })
+        SearchDialog(
+            slot = searchSlot,
+            navigating = nav.active || nav.computing,
+            viewModel = viewModel,
+            onDismiss = { searchOpen = false },
+        )
     }
     if (settingsOpen) {
-        SettingsDialog(state = state, viewModel = viewModel, onDismiss = { settingsOpen = false })
+        SettingsDialog(state = state, update = update, viewModel = viewModel, onDismiss = { settingsOpen = false })
     }
     if (vehicleOpen) {
         VehicleDialog(state = state, onDismiss = { vehicleOpen = false })
@@ -212,6 +219,7 @@ private fun Sidebar(
     onCarPlay: () -> Unit,
     onVehicle: () -> Unit,
     onSettings: () -> Unit,
+    updateAvailable: Boolean,
 ) {
     Column(
         Modifier
@@ -228,7 +236,15 @@ private fun Sidebar(
         SideButton(Icons.Rounded.GridView, "CarPlay", onClick = onCarPlay)
         SideButton(Icons.Rounded.DirectionsCar, "Véhicule", onClick = onVehicle)
         Spacer(Modifier.weight(1f))
-        SideButton(Icons.Rounded.Settings, "Réglages", onClick = onSettings)
+        Box {
+            SideButton(Icons.Rounded.Settings, "Réglages", onClick = onSettings)
+            if (updateAvailable) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).size(14.dp).clip(CircleShape)
+                        .background(Color(0xFFFF453A)).border(2.dp, Dash.GlassBorder, CircleShape)
+                )
+            }
+        }
     }
 }
 
@@ -595,7 +611,13 @@ private fun formatDistance(m: Double): String = when {
 }
 
 @Composable
-private fun SearchDialog(slot: String?, viewModel: DashboardViewModel, onDismiss: () -> Unit) {
+private fun SearchDialog(
+    slot: String?,
+    navigating: Boolean,
+    viewModel: DashboardViewModel,
+    onDismiss: () -> Unit,
+) {
+    var currentSlot by remember { mutableStateOf(slot) }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Place>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
@@ -616,7 +638,7 @@ private fun SearchDialog(slot: String?, viewModel: DashboardViewModel, onDismiss
     }
 
     fun go(place: Place) {
-        if (slot != null) viewModel.savePlace(slot, place)
+        currentSlot?.let { viewModel.savePlace(it, place) }
         viewModel.startNavigation(place)
         onDismiss()
     }
@@ -635,7 +657,7 @@ private fun SearchDialog(slot: String?, viewModel: DashboardViewModel, onDismiss
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    when (slot) {
+                    when (currentSlot) {
                         "home" -> "Adresse de la maison"
                         "work" -> "Adresse du travail"
                         else -> "Où va-t-on ?"
@@ -643,6 +665,27 @@ private fun SearchDialog(slot: String?, viewModel: DashboardViewModel, onDismiss
                     fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Dash.Text, modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Fermer", tint = Dash.TextQuiet) }
+            }
+            if (currentSlot == null) {
+                // Raccourcis : la première fois, Maison / Travail demandent l'adresse à enregistrer.
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickButton("Maison", Icons.Rounded.Home, Modifier.weight(1f)) {
+                        if (home != null) go(home) else currentSlot = "home"
+                    }
+                    QuickButton("Travail", Icons.Rounded.Work, Modifier.weight(1f)) {
+                        if (work != null) go(work) else currentSlot = "work"
+                    }
+                    QuickButton("Station", Icons.Rounded.LocalGasStation, Modifier.weight(1f)) {
+                        viewModel.navigateToFuel()
+                        onDismiss()
+                    }
+                    if (navigating) {
+                        QuickButton("Arrêter", Icons.Rounded.Close, Modifier.weight(1f), accent = true) {
+                            viewModel.stopNavigation()
+                            onDismiss()
+                        }
+                    }
+                }
             }
             OutlinedTextField(
                 value = query,
@@ -664,10 +707,6 @@ private fun SearchDialog(slot: String?, viewModel: DashboardViewModel, onDismiss
             savedNote?.let { Text(it, fontSize = 13.sp, color = Dash.Good) }
 
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (query.isBlank() && slot == null) {
-                    if (home != null) item { PlaceRow(home, Icons.Rounded.Home, onClick = { go(home) }) }
-                    if (work != null) item { PlaceRow(work, Icons.Rounded.Work, onClick = { go(work) }) }
-                }
                 items(results) { place ->
                     PlaceRow(
                         place,
@@ -685,6 +724,28 @@ private fun SearchDialog(slot: String?, viewModel: DashboardViewModel, onDismiss
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QuickButton(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    accent: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (accent) Dash.Accent else Dash.Track)
+            .clickable(onClick = onClick)
+            .padding(vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(icon, null, tint = if (accent) Color.White else Dash.Accent, modifier = Modifier.size(28.dp))
+        Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (accent) Color.White else Dash.Text)
     }
 }
 
@@ -740,13 +801,20 @@ private fun LyricsView(lines: List<fr.kuuro.opeldash.LyricLine>, index: Int, mod
             transitionSpec = { (slideInVertically { it / 2 } + fadeIn()) togetherWith fadeOut() },
             label = "lyrics"
         ) { i ->
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                val prev = lines.getOrNull(i - 1)?.text
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 val current = lines.getOrNull(i)?.text?.ifBlank { "♪" } ?: "♪"
-                val next = lines.getOrNull(i + 1)?.text
-                if (prev != null) Text(prev, fontSize = 12.5.sp, color = Dash.TextQuiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(current, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Dash.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (next != null) Text(next, fontSize = 12.5.sp, color = Dash.TextQuiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                lines.getOrNull(i - 1)?.text?.let {
+                    Text(it, fontSize = 14.sp, color = Dash.TextQuiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(current, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Dash.Text, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 24.sp)
+                for (k in 1..3) {
+                    lines.getOrNull(i + k)?.text?.let {
+                        Text(
+                            it, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = Dash.TextQuiet.copy(alpha = 1f - 0.22f * (k - 1)),
+                        )
+                    }
+                }
             }
         }
     }
@@ -760,6 +828,8 @@ private fun MusicCard(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
+    onVolumeDown: () -> Unit,
+    onVolumeUp: () -> Unit,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -768,12 +838,12 @@ private fun MusicCard(
         modifier
             .fillMaxWidth()
             .glass(28.dp)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(
-                Modifier.size(if (state.lyrics != null) 60.dp else 84.dp).shadow(14.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp))
+                Modifier.size(64.dp).shadow(14.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
                     .background(Brush.linearGradient(listOf(Color(0xFF22C3B0), Color(0xFF4DA3FF), Color(0xFF8B6CF6)))),
                 contentAlignment = Alignment.Center
             ) {
@@ -781,13 +851,13 @@ private fun MusicCard(
                 if (art != null) {
                     Image(art.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 } else {
-                    Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size(32.dp))
+                    Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size(28.dp))
                 }
             }
             Column(Modifier.weight(1f)) {
-                Text("EN LECTURE", fontSize = 12.sp, color = Dash.TextQuiet, letterSpacing = 0.4.sp)
-                Text(media.title ?: "Aucune lecture", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Dash.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(media.artist ?: "Lance Spotify ou CarPlay", fontSize = 15.sp, color = Dash.TextSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("EN LECTURE", fontSize = 11.sp, color = Dash.TextQuiet, letterSpacing = 0.4.sp)
+                Text(media.title ?: "Aucune lecture", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Dash.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(media.artist ?: "Lance Spotify ou CarPlay", fontSize = 14.sp, color = Dash.TextSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (media.sourceApp == null && media.title == null) {
@@ -799,15 +869,18 @@ private fun MusicCard(
         if (lyrics != null) {
             LyricsView(lyrics, state.lyricIndex, Modifier.fillMaxWidth().weight(1f))
         } else {
-            Spacer(Modifier.weight(1f))
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                if (media.title != null) Text("Paroles indisponibles pour ce titre", fontSize = 13.sp, color = Dash.TextQuiet)
+            }
         }
+        // Volume et lecture sur une seule ligne
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            GlassIconButton(Icons.Rounded.VolumeDown, "Baisser le volume", onVolumeDown)
             GlassIconButton(Icons.Rounded.SkipPrevious, "Morceau précédent", onPrevious)
-            Spacer(Modifier.width(28.dp))
             FilledIconButton(
                 onClick = onPlayPause,
                 modifier = Modifier.size(60.dp).shadow(14.dp, CircleShape),
@@ -816,8 +889,11 @@ private fun MusicCard(
             ) {
                 Icon(if (media.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (media.isPlaying) "Pause" else "Lecture")
             }
-            Spacer(Modifier.width(28.dp))
             GlassIconButton(Icons.Rounded.SkipNext, "Morceau suivant", onNext)
+            GlassIconButton(Icons.Rounded.VolumeUp, "Monter le volume", onVolumeUp)
+        }
+        Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Dash.Track)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(state.volumePercent / 100f).clip(RoundedCornerShape(2.dp)).background(Dash.Accent))
         }
     }
 }
@@ -834,110 +910,36 @@ private fun GlassIconButton(icon: ImageVector, label: String, onClick: () -> Uni
     ) { Icon(icon, label, tint = Dash.Text) }
 }
 
-// ---------- Véhicule (OBD2) ----------
+// ---------- Véhicule (OBD2), version compacte ----------
 
 @Composable
-private fun VehicleCard(state: DashboardState, modifier: Modifier) {
+private fun VehicleCard(state: DashboardState, onClick: () -> Unit) {
     val obd = state.obd
     Column(
-        modifier.fillMaxWidth().glass(28.dp).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        Modifier
+            .fillMaxWidth()
+            .glass(24.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Véhicule", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Dash.Text)
+            Text("Véhicule", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Dash.Text)
             Spacer(Modifier.weight(1f))
-            Row(
-                Modifier.clip(RoundedCornerShape(12.dp))
-                    .background(if (state.obdConnected) Dash.Good.copy(alpha = 0.12f) else Dash.Track)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    if (state.obdConnected) Icons.Rounded.Check else Icons.Rounded.BluetoothSearching,
-                    null, tint = if (state.obdConnected) Dash.Good else Dash.TextQuiet, modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    if (state.obdConnected) "OBD2 connecté" else "OBD2 non connecté",
-                    fontSize = 13.sp, color = if (state.obdConnected) Dash.Good else Dash.TextQuiet
-                )
-            }
+            Icon(
+                if (state.obdConnected) Icons.Rounded.Check else Icons.Rounded.BluetoothSearching,
+                null, tint = if (state.obdConnected) Dash.Good else Dash.TextQuiet, modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                if (state.obdConnected) "OBD2 connecté" else "OBD2 non connecté",
+                fontSize = 12.sp, color = if (state.obdConnected) Dash.Good else Dash.TextQuiet
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.weight(1f)) { Metric("Régime", obd.rpm?.toString() ?: "--", "tr/min") }
             Box(Modifier.weight(1f)) { Metric("Moteur", obd.coolantC?.toString() ?: "--", "°C") }
             Box(Modifier.weight(1f)) { Metric("Batterie", obd.batteryV?.let { "%.1f".format(it) } ?: "--", "V") }
-        }
-        Spacer(Modifier.weight(1f))
-        // Jauge de température moteur : 40 °C à 120 °C
-        val coolant = obd.coolantC
-        val fraction = coolant?.let { ((it - 40) / 80f).coerceIn(0f, 1f) } ?: 0f
-        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Dash.Track)) {
-            Box(
-                Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(RoundedCornerShape(3.dp))
-                    .background(if ((coolant ?: 0) > 105) Dash.LimitRed else Dash.Good)
-            )
-        }
-        Row {
-            Text("Température moteur", fontSize = 12.sp, color = Dash.TextQuiet)
-            Spacer(Modifier.weight(1f))
-            Text(coolant?.let { "$it °C" } ?: "--", fontSize = 12.sp, color = Dash.TextQuiet)
-        }
-    }
-}
-
-// ---------- Dock ----------
-
-@Composable
-private fun Dock(
-    state: DashboardState,
-    navigating: Boolean,
-    onRoute: () -> Unit,
-    onHome: () -> Unit,
-    onWork: () -> Unit,
-    onFuel: () -> Unit,
-    onVolumeDown: () -> Unit,
-    onVolumeUp: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().height(88.dp).glass(44.dp).padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        if (navigating) {
-            DockButton("Arrêter", Icons.Rounded.Close, selected = true, onClick = onRoute)
-        } else {
-            DockButton("Itinéraire", Icons.Rounded.Search, selected = true, onClick = onRoute)
-        }
-        DockButton("Maison", Icons.Rounded.Home, onClick = onHome)
-        DockButton("Travail", Icons.Rounded.Work, onClick = onWork)
-        DockButton("Station", Icons.Rounded.LocalGasStation, onClick = onFuel)
-        Spacer(Modifier.weight(1f))
-        GlassIconButton(Icons.Rounded.VolumeDown, "Baisser le volume", onVolumeDown)
-        Box(Modifier.width(120.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Dash.Track)) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(state.volumePercent / 100f).clip(RoundedCornerShape(3.dp)).background(Dash.Accent))
-        }
-        GlassIconButton(Icons.Rounded.VolumeUp, "Monter le volume", onVolumeUp)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DockButton(label: String, icon: ImageVector, selected: Boolean = false, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(30.dp),
-        color = if (selected) Dash.Accent else Color.Transparent,
-        shadowElevation = if (selected) 8.dp else 0.dp,
-        modifier = Modifier.height(60.dp)
-    ) {
-        Row(
-            Modifier.padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(icon, null, tint = if (selected) Color.White else Dash.Text, modifier = Modifier.size(22.dp))
-            Text(label, color = if (selected) Color.White else Dash.Text, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
         }
     }
 }
@@ -989,8 +991,25 @@ private fun SettingRow(title: String, detail: String? = null, onClick: (() -> Un
 }
 
 @Composable
-private fun SettingsDialog(state: DashboardState, viewModel: DashboardViewModel, onDismiss: () -> Unit) {
+private fun SettingsDialog(state: DashboardState, update: UpdateState, viewModel: DashboardViewModel, onDismiss: () -> Unit) {
     PanelDialog("Réglages", onDismiss) {
+        SettingRow(
+            if (update.available) "Mise à jour disponible" else "Mise à jour",
+            when {
+                update.downloading -> "Téléchargement… ${(update.progress * 100).toInt()} %"
+                update.checking -> "Vérification…"
+                update.message != null -> update.message
+                update.available -> "Version ${update.remoteVersion} prête à installer (tu as la ${BuildConfig.VERSION_CODE})"
+                else -> "Version ${BuildConfig.VERSION_NAME}"
+            },
+            trailing = {
+                Button(
+                    onClick = { if (update.available) viewModel.installUpdate() else viewModel.checkForUpdate() },
+                    enabled = !update.downloading && !update.checking,
+                    colors = ButtonDefaults.buttonColors(containerColor = Dash.Accent),
+                ) { Text(if (update.available) "Mettre à jour" else "Vérifier") }
+            }
+        )
         SettingRow(
             "Voix du guidage",
             if (state.voiceEnabled) "Les instructions sont annoncées à voix haute" else "Guidage silencieux",
@@ -1028,7 +1047,7 @@ private fun SettingsDialog(state: DashboardState, viewModel: DashboardViewModel,
             onClick = { viewModel.openSystem(Settings.ACTION_LOCATION_SOURCE_SETTINGS) }
         )
         SettingRow("Réglages Android", onClick = { viewModel.openSystem(Settings.ACTION_SETTINGS) })
-        Text("Opel Dash v0.6", fontSize = 12.sp, color = Dash.TextQuiet, modifier = Modifier.padding(start = 6.dp))
+        Text("Opel Dash ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = Dash.TextQuiet, modifier = Modifier.padding(start = 6.dp))
     }
 }
 
