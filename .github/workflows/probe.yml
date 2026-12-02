@@ -1,0 +1,21 @@
+name: probe
+on:
+  push:
+    branches: [probe]
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          mkdir out && cd out
+          curl -s -m 30 'https://valhalla1.openstreetmap.de/locate' -H 'Content-Type: application/json' -d '{"locations":[{"lat":48.8924,"lon":2.2069,"heading":90,"heading_tolerance":60}],"costing":"auto","verbose":true}' > locate.json || true
+          curl -s -m 30 'https://valhalla1.openstreetmap.de/locate' -H 'Content-Type: application/json' -d '{"locations":[{"lat":48.8738,"lon":2.2950}],"costing":"auto","verbose":true}' > locate2.json || true
+          curl -s -m 30 'https://valhalla1.openstreetmap.de/locate' -H 'Content-Type: application/json' -d '{"locations":[{"lat":48.9046,"lon":2.2330}],"costing":"auto","verbose":true}' > locate3.json || true
+          curl -s -m 30 "https://api.open-meteo.com/v1/forecast?latitude=48.892&longitude=2.206&current=temperature_2m,weather_code,is_day" > meteo.json || true
+          curl -s -m 60 --data-urlencode 'data=[out:json][timeout:25];way(around:30,48.8924,2.2069)[highway][maxspeed];out tags geom;' https://overpass-api.de/api/interpreter > overpass.json || true
+          ls -la
+          git init -q && git config user.name ci && git config user.email ci@x
+          git checkout -q -b probe-out && git add -A && git commit -q -m out
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" probe-out
