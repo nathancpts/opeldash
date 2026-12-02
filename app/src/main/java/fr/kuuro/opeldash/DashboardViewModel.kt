@@ -118,7 +118,10 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     private var smoothedGps: Float? = null
     private var moving = false
     private var lastFix: GpsFix? = null
-    private var tripStartMs = System.currentTimeMillis()
+    // Trajet : seul le temps passé à rouler compte. Après 30 min à l'arrêt, un nouveau trajet commence.
+    private var drivingMs = 0L
+    private var lastTickMs = System.currentTimeMillis()
+    private var stoppedSinceMs: Long? = null
 
     init {
         // Réglages gardés ; le thème, lui, repart toujours en automatique au démarrage.
@@ -140,7 +143,18 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             while (true) {
-                val minutes = (System.currentTimeMillis() - tripStartMs) / 60_000
+                val nowMs = System.currentTimeMillis()
+                val dt = (nowMs - lastTickMs).coerceIn(0L, 5_000L)
+                lastTickMs = nowMs
+                if (_state.value.moving) {
+                    val stopped = stoppedSinceMs
+                    if (stopped != null && nowMs - stopped > 30 * 60 * 1000L) resetTrip()
+                    stoppedSinceMs = null
+                    drivingMs += dt
+                } else if (stoppedSinceMs == null) {
+                    stoppedSinceMs = nowMs
+                }
+                val minutes = drivingMs / 60_000
                 val here = lastFix
                 val night = SunClock.isNight(here?.lat ?: SunClock.DEFAULT_LAT, here?.lon ?: SunClock.DEFAULT_LON)
                 _state.update { it.copy(now = LocalDateTime.now(), tripMinutes = minutes, volumePercent = volume(), isNight = night) }
@@ -152,8 +166,8 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
             var wasPowered = power.isPowered.value
             power.isPowered.collect { powered ->
                 if (powered && !wasPowered) {
-                    tripStartMs = System.currentTimeMillis()
-                    _state.update { it.copy(tripKm = 0.0, bootCount = it.bootCount + 1) }
+                    resetTrip()
+                    _state.update { it.copy(bootCount = it.bootCount + 1) }
                 }
                 wasPowered = powered
                 _state.update { it.copy(isPowered = powered) }
@@ -331,6 +345,13 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
             if (info == null) appLookups -= bundleId // échec réseau : réessayé à la prochaine notification
             else _apps.update { it + (bundleId to info) }
         }
+    }
+
+    /** Remet le trajet à zéro (contact remis, ou reprise après un long arrêt). */
+    private fun resetTrip() {
+        drivingMs = 0L
+        stoppedSinceMs = null
+        _state.update { it.copy(tripKm = 0.0, tripMinutes = 0) }
     }
 
     private fun isObdSpeedFresh(d: ObdData) =
