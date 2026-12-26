@@ -32,7 +32,7 @@ body.day {
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 /* `--lack` : ce que l'iPad oublie en bas de l'écran. La page est allongée d'autant. */
-html { position: relative; height: calc(100% + var(--lack, 0px)); overflow: hidden; overscroll-behavior: none; }
+html { position: relative; height: calc(100% + var(--lack, 0px)); overflow: hidden; overscroll-behavior: none; touch-action: none; }
 body { overflow: hidden; overscroll-behavior: none; }
 html { background: #0a0f18; }
 html:has(body.day) { background: #e6eaf0; }
@@ -86,9 +86,8 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 
 /* ------------------------------------------------------------ Carte */
 #app, #map, .layer { position: absolute; inset: 0; overflow: hidden; }
-/* La carte va jusqu'en bas ; les boutons et les feuilles restent là où l'iPad les montre à coup sûr. */
+/* La carte et les boutons prennent toute la page, bord compris. */
 #map { isolation: isolate; }
-.lacking { --bottom: 1rem; }
 #map { background: var(--ground); transition: background .6s; }
 .cover { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 12% 12%; background: var(--ground); color: var(--soft); font-size: 1.9rem; text-align: center; transition: opacity .7s; pointer-events: none; }
 .cover.off { opacity: 0; }
@@ -125,7 +124,7 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ------------------------------------------------------------ Haut de l'écran */
-#home { isolation: isolate; position: absolute; inset: 0 0 var(--lack, 0px); padding: var(--top) var(--m) var(--bottom); display: flex; flex-direction: column; pointer-events: none; transition: opacity .5s; }
+#home { isolation: isolate; position: absolute; inset: 0; padding: var(--top) var(--m) var(--bottom); display: flex; flex-direction: column; pointer-events: none; transition: opacity .5s; }
 #home > *, .top > *, .mapbar > * { pointer-events: auto; }
 .top, .mapbar, .notes, .space, .dock { pointer-events: none !important; }
 .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 1.4rem; }
@@ -480,7 +479,7 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .typing .music .panel { margin-top: 1rem; }
 
 /* ------------------------------------------------------------ Feuilles : destination, essence, réglages */
-#sheets { position: absolute; inset: 0 0 var(--lack, 0px); pointer-events: none; }
+#sheets { position: absolute; inset: 0; pointer-events: none; }
 .scrim { position: absolute; inset: 0; background: rgb(4 6 10 / .46); pointer-events: auto; animation: appear .3s; }
 .sheet { position: absolute; left: 0; right: 0; margin: 0 auto; top: calc(var(--top) + .4rem); width: min(74rem, calc(100% - 2.8rem)); max-height: calc(100% - var(--top) - var(--bottom) - 1.4rem); border-radius: 4.4rem; background: linear-gradient(180deg, var(--sheen), transparent 14rem), var(--sheet); display: flex; flex-direction: column; pointer-events: auto; overflow: hidden; }
 .leaving-sheet { pointer-events: none !important; }

@@ -653,3 +653,25 @@ test('voies au sol : la bonne voie, et rien quand toutes conviennent', () => {
   assert.equal(readLanes([{ directions: 10 }, { directions: 2 }]), null, 'aucune voie indiquée : on ne devine pas');
   assert.equal(readLanes(undefined), null);
 });
+
+test('Hauteur de l’écran : la page s’allonge une fois, et rien ne saute', async () => {
+  const { ScreenGuard } = await import('../web/js/screen.js');
+  /** Faux iPad. `base` : la hauteur que la page croit avoir. `view` : la hauteur réelle de la fenêtre. `follows` : cas du pire, la première suit la page. */
+  const run = (base, view, { follows = false, seconds = 60 } = {}) => {
+    let lack = 0, moves = 0;
+    const root = { style: { setProperty: (_, v) => { lack = parseFloat(v); } }, get clientHeight() { return follows ? base + lack : base; } };
+    const set = { document: { documentElement: root, activeElement: null, hidden: false, addEventListener() {} }, screen: { width: 820, height: 1180 }, innerWidth: 1180, scrollX: 0, scrollY: 0, addEventListener() {}, scrollTo() {} };
+    for (const k in set) Object.defineProperty(globalThis, k, { value: set[k], configurable: true, writable: true });
+    // Comme sur l'iPad : la hauteur annoncée ne dépasse ni la page, ni la fenêtre.
+    Object.defineProperty(globalThis, 'innerHeight', { get: () => Math.min(view, base + lack), configurable: true });
+    const guard = new ScreenGuard({ standalone: true, changed: () => { moves++; } });
+    for (let s = 1; s <= seconds; s++) guard.check(performance.now() + s * 1000);
+    return [guard.lack, moves];
+  };
+  assert.deepEqual(run(788, 820), [32, 1], 'page trop courte : allongée une seule fois');
+  assert.deepEqual(run(820, 820), [0, 0], 'page à la bonne hauteur : rien ne bouge');
+  assert.deepEqual(run(788, 788), [0, 2], 'fenêtre vraiment plus petite : un essai, puis plus rien');
+  assert.deepEqual(run(700, 700), [0, 0], 'petite fenêtre : rien ne bouge');
+  const [last, moves] = run(788, 820, { follows: true });
+  assert.ok(last === 32 && moves <= 3, 'même si l’iPad se contredit, l’écran se fige');
+});
