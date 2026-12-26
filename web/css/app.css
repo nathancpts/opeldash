@@ -89,9 +89,8 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 
 /* ------------------------------------------------------------ Carte */
 #app, #map, .layer { position: absolute; inset: 0; overflow: hidden; }
-/* La carte va jusqu'en bas ; les boutons et les feuilles restent là où l'iPad les montre à coup sûr. */
+/* La carte et les boutons prennent toute la page, bord compris. */
 #map { isolation: isolate; }
-.lacking { --bottom: 1rem; }
 #map { background: var(--ground); transition: background .6s; }
 .cover { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 12% 12%; background: var(--ground); color: var(--soft); font-size: 1.9rem; text-align: center; transition: opacity .7s; pointer-events: none; }
 .cover.off { opacity: 0; }
@@ -128,7 +127,7 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ------------------------------------------------------------ Haut de l'écran */
-#home { isolation: isolate; position: absolute; inset: 0 0 var(--lack, 0px); padding: var(--top) var(--m) var(--bottom); display: flex; flex-direction: column; pointer-events: none; transition: opacity .5s; }
+#home { isolation: isolate; position: absolute; inset: 0; padding: var(--top) var(--m) var(--bottom); display: flex; flex-direction: column; pointer-events: none; transition: opacity .5s; }
 #home > *, .top > *, .mapbar > * { pointer-events: auto; }
 .top, .mapbar, .notes, .space, .dock { pointer-events: none !important; }
 .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 1.4rem; }
@@ -326,7 +325,7 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .sun .wide { display: block; }
 
 /* ------------------------------------------------------------ Vue autoroute : à gauche, seulement sur les longues lignes droites */
-.cruise { --cabin: radial-gradient(120% 58% at 50% 42%, #1d2433 0%, #0f131b 54%, #090b10 100%); --edge-1: rgb(255 255 255 / .09); --tile: rgb(255 255 255 / .06); position: absolute; z-index: 4; left: 0; top: 0; bottom: calc(0px - var(--lack, 0px)); width: 41rem; overflow: hidden; border-radius: 0 3.8rem 3.8rem 0; background: var(--cabin); box-shadow: 0 0 6rem -.6rem var(--drop), inset 0 0 0 1px var(--edge-1); touch-action: pan-y; }
+.cruise { --cabin: radial-gradient(120% 58% at 50% 42%, #1d2433 0%, #0f131b 54%, #090b10 100%); --edge-1: rgb(255 255 255 / .09); --tile: rgb(255 255 255 / .06); position: absolute; z-index: 4; left: 0; top: 0; bottom: 0; width: 41rem; overflow: hidden; border-radius: 0 3.8rem 3.8rem 0; background: var(--cabin); box-shadow: 0 0 6rem -.6rem var(--drop), inset 0 0 0 1px var(--edge-1); touch-action: pan-y; }
 .day .cruise { --cabin: linear-gradient(180deg, #fff 0%, #eef1f6 48%, #dfe3ec 100%); --edge-1: rgb(255 255 255 / .9); --tile: rgb(255 255 255 / .85); }
 .cruise .scene { position: absolute; left: 0; top: 7rem; width: 100%; height: calc(100% - 22rem); pointer-events: none; -webkit-mask: linear-gradient(#000 80%, transparent 97%); mask: linear-gradient(#000 80%, transparent 97%); }
 .pace { position: absolute; left: 2.8rem; top: calc(var(--top) + .6rem); }
@@ -351,7 +350,7 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .fold::before { content: ""; position: absolute; inset: -1.6rem -.6rem -1.6rem -2rem; }
 .trial { position: absolute; left: 50%; top: calc(var(--top) + 19.6rem); transform: translateX(-50%); height: 4.4rem; padding: 0 .5rem 0 1.8rem; border-radius: 2.2rem; display: flex; align-items: center; gap: 1.2rem; font-size: 1.7rem; font-weight: 600; background: var(--tile); }
 .trial span { height: 3.4rem; padding: 0 1.4rem; border-radius: 1.7rem; display: grid; place-items: center; background: rgb(var(--ink)); color: var(--on-ink); }
-.song2 { position: absolute; left: 1.6rem; right: 1.6rem; bottom: calc(max(1.6rem, calc(env(safe-area-inset-bottom) - .2rem)) + var(--lack, 0px)); height: 19rem; border-radius: 3rem; padding: 1.5rem; overflow: hidden; isolation: isolate; color: #fff; display: grid; grid-template-columns: 8.4rem minmax(0, 1fr); grid-template-rows: 8.4rem auto 1fr; column-gap: 1.5rem; align-items: center; background: linear-gradient(150deg, rgb(var(--art, 52 86 190) / .9), rgb(var(--art2, 92 58 180) / .86)), #10131b; box-shadow: 0 1.6rem 3.4rem -1.4rem rgb(var(--art, 52 86 190) / .7), inset 0 1px 0 rgb(255 255 255 / .22); }
+.song2 { position: absolute; left: 1.6rem; right: 1.6rem; bottom: var(--bottom); height: 19rem; border-radius: 3rem; padding: 1.5rem; overflow: hidden; isolation: isolate; color: #fff; display: grid; grid-template-columns: 8.4rem minmax(0, 1fr); grid-template-rows: 8.4rem auto 1fr; column-gap: 1.5rem; align-items: center; background: linear-gradient(150deg, rgb(var(--art, 52 86 190) / .9), rgb(var(--art2, 92 58 180) / .86)), #10131b; box-shadow: 0 1.6rem 3.4rem -1.4rem rgb(var(--art, 52 86 190) / .7), inset 0 1px 0 rgb(255 255 255 / .22); }
 .song2::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgb(8 10 16 / .12), rgb(8 10 16 / .46)); }
 .song2 .aura { mix-blend-mode: screen; opacity: .5; }
 .song2 .art { width: 8.4rem; height: 8.4rem; border-radius: 1.9rem; box-shadow: 0 .8rem 2rem -.6rem rgb(0 0 0 / .6); }
@@ -367,7 +366,7 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .cruising:not(.stacked) .dock { grid-template-columns: minmax(0, 37rem); }
 .cruising .notes { left: calc(var(--lead, 0px) + var(--m)); }
 /* iPad debout : le même panneau, en bas. */
-.stacked .cruise { top: auto; right: 0; width: auto; height: calc(var(--cruise-h) + var(--lack, 0px)); border-radius: 3.8rem 3.8rem 0 0; }
+.stacked .cruise { top: auto; right: 0; width: auto; height: var(--cruise-h); border-radius: 3.8rem 3.8rem 0 0; }
 .stacked .cruise .scene { top: 3rem; width: 46.6rem; height: calc(100% - 3rem); -webkit-mask: linear-gradient(90deg, #000 82%, transparent 99%); mask: linear-gradient(90deg, #000 82%, transparent 99%); }
 .stacked .pace { top: 2.2rem; }
 .stacked .sign2 { right: auto; left: 34.6rem; top: 2.4rem; }
@@ -559,7 +558,7 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .typing .music .panel { margin-top: 1rem; }
 
 /* ------------------------------------------------------------ Feuilles : destination, essence, réglages */
-#sheets { position: absolute; inset: 0 0 var(--lack, 0px); pointer-events: none; }
+#sheets { position: absolute; inset: 0; pointer-events: none; }
 .scrim { position: absolute; inset: 0; background: rgb(4 6 10 / .46); pointer-events: auto; animation: appear .3s; }
 .sheet { position: absolute; left: 0; right: 0; margin: 0 auto; top: calc(var(--top) + .4rem); width: min(74rem, calc(100% - 2.8rem)); max-height: calc(100% - var(--top) - var(--bottom) - 1.4rem); border-radius: 4.4rem; background: linear-gradient(180deg, var(--sheen), transparent 14rem), var(--sheet); display: flex; flex-direction: column; pointer-events: auto; overflow: hidden; }
 .leaving-sheet { pointer-events: none !important; }

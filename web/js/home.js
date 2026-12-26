@@ -209,8 +209,7 @@ export class Home {
     b.classList.toggle('stacked', !narrow && this.width / unit < 104);
     this.model.single = b.classList.contains('stacked');
     this.map.show(!narrow);
-    // La carte, elle, descend jusqu'au bord de l'écran.
-    this.map.resize(w, this.root.parentElement.clientHeight);
+    this.map.resize(w, h);
     this.$.dest.classList.toggle('glass', true);
     this.#rooms();
     this.refresh();
@@ -251,7 +250,7 @@ export class Home {
     root.style.setProperty('--dock', dock + 'px');
     const room = pane ? 43 * unit + gap : 0, high = pane ? h - top - bottom : Math.min(47 * unit, h - top - bottom - 44 * unit);
     root.style.setProperty('--music', high + 'px');
-    this.map.frame = { top: top + (guiding ? 17 : 9) * unit, bottom: root.parentElement.clientHeight - h + bottom + dock + (desk ? high + gap : 0) + rest + 4 * unit };
+    this.map.frame = { top: top + (guiding ? 17 : 9) * unit, bottom: bottom + dock + (desk ? high + gap : 0) + rest + 4 * unit };
     this.$.dock.style.paddingRight = pane ? room + 'px' : '';
     this.panel.fit({ embedded: false, bare: false });
     // La voiture reste au milieu de la partie libre de la carte.
