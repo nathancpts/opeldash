@@ -165,6 +165,7 @@ export class Model extends Emitter {
   #quiet = 0;
   #sunDay = '';
   #grid = null;
+  #goal = null;
   #avoided = new Set();
   #cardsUntil = 0;
 
@@ -353,7 +354,9 @@ export class Model extends Emitter {
 
   #newRoute(route) {
     this.#grid = route ? new RouteGrid(route.line) : null;
-    this.alerts.reset();
+    // Simple changement de route vers la même adresse : ce qui a déjà été dit n'est pas répété.
+    if (this.nav.destination !== this.#goal) this.alerts.reset();
+    this.#goal = this.nav.destination;
     this.#place();
     this.emit('route', route);
     if (route && !this.demo) this.traffic.update(this.here, { line: route.line, along: this.nav.progress?.along ?? 0, rush: true });

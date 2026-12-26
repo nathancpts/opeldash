@@ -221,7 +221,7 @@ export class ReliefMap {
     if (!this.#ready) return;
     this.map.getSource('incidents')?.setData(collection(...this.#incidents.map((i) => {
       const p = i.points[0];
-      return { type: 'Feature', properties: { kind: i.kind, rank: KINDS[i.kind].rank }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } };
+      return { type: 'Feature', properties: { kind: i.kind, rank: KINDS[i.kind].rank, minor: ['closed', 'works', 'lane'].includes(i.kind) && !i.road && i.length < 400 }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } };
     })));
   }
 

@@ -16,6 +16,9 @@ const LEVEL = { minor: 1, moderate: 2, major: 3 };
 // « Feux de signalisation en panne » n'est pas un incendie : on ne cherche pas le mot « feu » tout seul.
 const FIRE = /incendie|en feu\b|feux? de (forêt|broussailles|végétation|véhicule|poids lourd)|fumée|\bfire|smoke/i;
 
+/** « Restrictions de circulation » : zones à accès réglementé, rues réservées. Il y en a des centaines, et ce ne sont pas des dangers. */
+const IDLE = /restriction/i;
+
 /** Réponse de TomTom, mise au propre. Un point est toujours { lat, lon }. */
 export function readIncidents(json) {
   const out = [];
@@ -26,6 +29,7 @@ export function readIncidents(json) {
     const points = (raw ?? []).filter((c) => Number.isFinite(c?.[0]) && Number.isFinite(c?.[1])).map(([lon, lat]) => ({ lat, lon }));
     if (!points.length) continue;
     const words = (p.events ?? []).map((e) => e?.description).filter(Boolean);
+    if (['unknown', 'dangerousConditions'].includes(p.iconCategory) && (!words.length || words.every((w) => IDLE.test(w)))) continue;
     out.push({
       id: p.id ?? `${p.iconCategory}${points[0].lat},${points[0].lon}`,
       kind: FIRE.test(words.join(' ')) ? 'fire' : CATEGORY[p.iconCategory] ?? 'danger',

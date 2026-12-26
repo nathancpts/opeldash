@@ -32,11 +32,20 @@ export const worthIt = (h, speed = 0) => {
   return true;
 };
 
+/** Titre précis : « Ralentissement » plutôt que « Bouchon » quand ça avance, « Tunnel fermé » plutôt que « Route barrée ». */
+export function titleOf(h) {
+  const words = (h.words ?? []).join(' ');
+  if (h.kind === 'jam') return h.level >= 3 || /bouchon|embouteillage|arrêt/i.test(words) ? 'Bouchon' : 'Ralentissement';
+  if (h.kind === 'closed') return words.match(/(tunnel|pont|bretelle|sortie|entrée|accès) fermée?/i)?.[0].replace(/^./, (c) => c.toUpperCase()) ?? 'Route barrée';
+  return KINDS[h.kind].title;
+}
+
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** « A86 · 2 km · +6 min » */
 export function detailOf(h) {
-  const word = h.words?.find((w) => w && w.toLowerCase() !== KINDS[h.kind].title.toLowerCase());
+  const known = [titleOf(h), KINDS[h.kind].title, 'Route fermée', 'Trafic ralenti'].map((t) => t.toLowerCase());
+  const word = h.words?.find((w) => w && !known.includes(w.toLowerCase()));
   const parts = [h.road ?? (h.from ? capital(h.from) : null)];
   if (h.delay >= 60) parts.push('+' + duration(h.delay));
   else if (word && word.length < 34) parts.push(capital(word));
@@ -52,6 +61,8 @@ export class Alerts extends Emitter {
 
   #told = new Map();
   #until = 0;
+  /** Une information ponctuelle garde l'écran quelques secondes avant de céder la place. */
+  #hold = 0;
   #weatherAt = {};
   #pauses = 0;
   #voice;
@@ -76,6 +87,7 @@ export class Alerts extends Emitter {
   /** Alerte ponctuelle décidée ailleurs, par exemple « Itinéraire modifié ». */
   show(kind, title, detail, { seconds = 8, say = null, key = title } = {}) {
     this.#put({ key, kind, title, detail, distance: null, pressing: false, hazard: null }, seconds, say);
+    this.#hold = Date.now() + Math.min(5000, seconds * 1000);
   }
 
   /**
@@ -110,9 +122,10 @@ export class Alerts extends Emitter {
         stage = want;
       }
     }
+    if (next && this.current && !this.current.hazard && now < this.#hold && stage < 2) return;
     if (next) {
       for (const h of this.ahead) if (Math.abs(h.distance - next.distance) < 400) this.#told.set(h.id, Math.max(stage, this.#told.get(h.id) ?? 0));
-      const k = KINDS[next.kind];
+      const k = { title: titleOf(next) };
       const say = stage === 2 ? `${k.title} tout près. Ralentissez.` : `${k.title} ${lower(spoken(next.distance))}${next.delay >= 120 ? `. ${sayDelay(next.delay)} de retard` : ''}.`;
       this.#put({ key: next.id, kind: next.kind, title: k.title, detail: detailOf(next), distance: written(next.distance), pressing: stage === 2, hazard: next }, stage === 2 ? 14 : 10, say);
       return;

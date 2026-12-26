@@ -1,5 +1,5 @@
 // Feuilles par-dessus la carte : destination, essence, réglages.
-import { KINDS, detailOf } from './alerts.js';
+import { KINDS, detailOf, titleOf } from './alerts.js';
 import { decimal, written } from './base.js';
 import { CARDS } from './cards.js';
 import { GAUGES, drawGauge, rgba } from './draw.js';
@@ -90,9 +90,11 @@ export class Sheets {
     if (!body || !this.#name) return;
     // On ne retire pas le champ que tu es en train de remplir.
     if (this.#name === 'settings' && ['driver', 'tomtom'].includes(document.activeElement?.name)) return;
-    const top = body.scrollTop;
+    const top = body.scrollTop, typed = body.querySelector('input[name="tomtom"]')?.value;
     ({ destination: () => this.#places(body), address: () => this.#places(body), fuel: () => this.#fuel(body), settings: () => this.#settings(body), hazards: () => this.#hazards(body), noWaze: () => this.#noWaze(body) })[this.#name]();
     body.scrollTop = top;
+    const field = body.querySelector('input[name="tomtom"]');
+    if (typed && field) field.value = typed;
   }
 
   // -------------------------------------------------------------- Destination
@@ -181,7 +183,7 @@ export class Sheets {
     body.innerHTML = alerts.ahead.length
       ? `<div class="group">${alerts.ahead.map((h) => {
         const k = KINDS[h.kind];
-        return `<div class="line"><span class="dot" style="background:${k.hue}">${icon(k.icon, '2.7rem', 2.3)}</span><div class="txt"><b class="cut">${k.title}</b><span class="cut">${safe(detailOf(h))}</span></div><span class="far">${h.distance < 20 ? 'ici' : written(h.distance)}</span></div>`;
+        return `<div class="line"><span class="dot" style="background:${k.hue}">${icon(k.icon, '2.7rem', 2.3)}</span><div class="txt"><b class="cut">${safe(titleOf(h))}</b><span class="cut">${safe(detailOf(h))}</span></div><span class="far">${h.distance < 20 ? 'ici' : written(h.distance)}</span></div>`;
       }).join('')}</div>`
       : '<div class="empty">Rien à signaler sur ton trajet</div>';
   }

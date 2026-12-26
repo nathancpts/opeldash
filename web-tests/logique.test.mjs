@@ -6,7 +6,7 @@ import { HORIZON, PARIS, isNight, sunAltitude, sunDay } from '../web/js/sun.js';
 import { clock, decimal, duration, price, spoken, written, Queue } from '../web/js/base.js';
 import { LocationService } from '../web/js/location.js';
 import { SpeedFilter } from '../web/js/speed.js';
-import { Alerts, KINDS, detailOf, skyAlert } from '../web/js/alerts.js';
+import { Alerts, KINDS, detailOf, skyAlert, titleOf } from '../web/js/alerts.js';
 import { RouteGrid, TrafficService, aheadOnRoad, areaFor, delayAhead, placeOnRoute, readIncidents } from '../web/js/traffic.js';
 import { FAMOUS, SPOTS } from '../web/js/map-spots.js';
 import { outline } from '../web/js/icons.js';
@@ -403,6 +403,7 @@ test('info trafic : lecture, incendie reconnu, feux tricolores ignorés', () => 
     jam('d', 'dangerousConditions', at, { events: [{ description: 'Feux de signalisation en panne' }] }),
     { type: 'Feature', geometry: { type: 'Point', coordinates: [2.3, 48.87] }, properties: { id: 'e', iconCategory: 'brokenDownVehicle' } },
     null, { geometry: null, properties: {} },
+    jam('f', 'unknown', at, { events: [{ description: 'Restrictions de circulation' }] }), jam('g', 'dangerousConditions', at, { events: [{ description: 'Restrictions de circulation' }] }),
   ] });
   assert.deepEqual(list.map((i) => i.kind), ['accident', 'closed', 'fire', 'danger', 'broken']);
   assert.deepEqual([list[0].road, list[0].level, list[0].delay, list[1].delay], ['A86', 3, 240, 0]);
@@ -472,6 +473,9 @@ test('alertes : une à la fois, deux annonces, puis elle s’en va', () => {
   assert.equal(a.current, null);
   assert.equal(a.ahead.length, 0);
   assert.equal(detailOf(hazards[0]), 'A86 · +5 min · sur 900 m');
+  assert.deepEqual([titleOf({ kind: 'jam', level: 1, words: ['Trafic ralenti'] }), titleOf({ kind: 'jam', level: 2, words: ['Bouchon'] }), titleOf({ kind: 'closed', words: ['Tunnel fermé'] }), titleOf({ kind: 'closed', words: ['Route fermée'] })],
+    ['Ralentissement', 'Bouchon', 'Tunnel fermé', 'Route barrée']);
+  assert.equal(detailOf({ kind: 'closed', words: ['Route fermée', 'Travaux'], road: null, from: 'rue Hoche', delay: 0, length: 80 }), 'Rue Hoche · Travaux');
 });
 
 test('alertes météo : ce qui change la conduite, une fois', () => {

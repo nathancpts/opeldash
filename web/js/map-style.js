@@ -1,5 +1,6 @@
 // Dessin de la carte : tuiles libres OpenFreeMap (données OpenStreetMap, schéma OpenMapTiles), sans clé.
 // Claire le jour, bleu nuit la nuit, immeubles à leur vraie hauteur, panneaux de routes à la française.
+// Aucune route n'est orange ni rouge : ces couleurs sont gardées pour la circulation.
 
 import { KINDS } from './alerts.js';
 import { outline } from './icons.js';
@@ -17,7 +18,7 @@ export const ROUTE_TONES = {
 const DAY = {
   land: '#e6eaf0', town: '#e2e6ed', grass: '#d3ead0', wood: '#c0dfbd', park: '#c6e6c1', sand: '#efe6d2', pitch: '#bfe0ba',
   water: '#9fd0f5', river: '#9fd0f5', waterText: '#2f75a8',
-  motorway: ['#ffb84d', '#e08a1e'], trunk: ['#ffd07a', '#e0a545'], primary: ['#ffffff', '#b9c1cd'],
+  motorway: ['#a3bdf8', '#6d8fe0'], trunk: ['#c0d1fa', '#8ea9e6'], primary: ['#ffffff', '#b9c1cd'],
   second: ['#ffffff', '#c5ccd7'], minor: ['#ffffff', '#cfd5de'], path: '#cdd3dc', rail: '#b4bcc9', tunnel: '#d6dbe3',
   build: ['#eef1f6', '#ffffff'], print: ['#d9dee7', '#c5ccd8'], text: '#2c3442', soft: '#5d6776', halo: '#ffffff', green: '#2f7a40', arrow: '#8b95a5',
   road: null, sky: ['#a9cff2', '#e4eef8', '#e6eaf0'], light: 0.27,
@@ -25,10 +26,10 @@ const DAY = {
 const NIGHT = {
   land: '#0a0f18', town: '#0c121d', grass: '#0e241c', wood: '#0d2a1e', park: '#0f2f22', sand: '#17181c', pitch: '#123527',
   water: '#0b2a47', river: '#0e3252', waterText: '#69b1ea',
-  motorway: ['#ffb45c', '#5f3f17'], trunk: ['#e6b877', '#4f3b1e'], primary: ['#86a6e8', '#1f2f52'],
+  motorway: ['#c8d8ff', '#33477a'], trunk: ['#a9c0f6', '#2a3b66'], primary: ['#86a6e8', '#1f2f52'],
   second: ['#6480bb', '#1a2740'], minor: ['#475d8a', '#141d30'], path: '#263143', rail: '#26324a', tunnel: '#1c2740',
   build: ['#141d2d', '#30425f'], print: ['#172134', '#22304a'], text: '#dfe8f6', soft: '#93a4bf', halo: '#080c14', green: '#7fe0a8', arrow: '#a9bce0',
-  calm: { motorway: '#a37a45', trunk: '#8f7349', primary: '#566890', second: '#43547a', minor: '#334262' },
+  calm: { motorway: '#7f92c0', trunk: '#6b7da8', primary: '#566890', second: '#43547a', minor: '#334262' },
   road: '#4f7fe0', sky: ['#05070d', '#152238', '#0a0f18'], light: 0.34,
 };
 
@@ -168,7 +169,7 @@ export function mapStyle(night, tone = 'blue') {
       label('district', 'place', { 'text-field': NAME, 'text-size': 14, 'text-letter-spacing': 0.06 }, { 'text-color': c.soft }, { maxzoom: 15.5, filter: inClass('suburb', 'quarter', 'neighbourhood', 'hamlet') }),
       label('city', 'place', { 'text-field': NAME, 'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 6, 13, 13, 19] }, {}, { maxzoom: 15, filter: inClass('city', 'town', 'village') }),
       {
-        id: 'incidents', type: 'symbol', source: 'incidents', minzoom: 11.5,
+        id: 'incidents', type: 'symbol', source: 'incidents', minzoom: 11.5, filter: ['any', ['!=', ['get', 'minor'], true], ['>=', ['zoom'], 15.4]],
         layout: { 'icon-image': ['concat', 'hazard-', ['get', 'kind']], 'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.62, 16, 1], 'icon-allow-overlap': ['step', ['zoom'], false, 14, true], 'icon-anchor': 'bottom', 'icon-padding': 2, 'symbol-sort-key': ['get', 'rank'] },
       },
       { id: 'goal', type: 'symbol', source: 'goal', layout: { 'icon-image': 'goal', 'icon-anchor': 'bottom', 'icon-size': 0.62, 'icon-allow-overlap': true, 'icon-ignore-placement': true } },
@@ -209,7 +210,7 @@ function sign(c, { hue, icon }) {
 /** Couches des lignes de circulation TomTom, glissées sous le trajet. */
 export function flowLayers(night) {
   const speed = ['coalesce', ['get', 'relative_speed'], 1], shut = ['==', ['get', 'road_closure'], true];
-  const busy = ['any', shut, ['<', speed, 0.76]];
+  const busy = ['any', shut, ['<', speed, 0.62]];
   // Chaussée à double sens : la ligne se décale du côté où l'on roule.
   const side = (at15) => ['interpolate', ['exponential', 1.75], ['zoom'], 11, 0.4, 15, ['case', ['==', ['get', 'part_of_two_way_road'], true], at15, 0], 19, ['case', ['==', ['get', 'part_of_two_way_road'], true], at15 * 9.4, 0]];
   const base = { type: 'line', source: 'flow', 'source-layer': 'Traffic flow', minzoom: 10, layout: { 'line-cap': 'round', 'line-join': 'round' } };
@@ -218,7 +219,7 @@ export function flowLayers(night) {
     {
       ...base, id: 'flow-line', filter: busy,
       paint: {
-        'line-color': ['case', shut, '#a10f2b', ['<', speed, 0.28], '#c3101d', ['<', speed, 0.54], '#ff3425', '#ff9a1f'],
+        'line-color': ['case', shut, '#a10f2b', ['<', speed, 0.2], '#c3101d', ['<', speed, 0.42], '#ff3425', '#ff9a1f'],
         'line-width': wide(3.1, 1.5), 'line-offset': side(1.9),
       },
     },
