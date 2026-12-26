@@ -8,6 +8,7 @@ import { clamp, compass } from './geo.js';
 import { icon, turnIcon } from './icons.js';
 import { MusicPanel, artwork, safe } from './music.js';
 import { SLOTS } from './places.js';
+import { arrive } from './spring.js';
 import { signs } from './route.js';
 import { skyIcon } from './services.js';
 
@@ -124,6 +125,25 @@ export class Home {
       stopDemo: () => model.emit('stopDemo'),
     }[name];
     act?.(node);
+  }
+
+  /** Avant l'ouverture : rien ne dépasse de l'écran de lancement. */
+  hide() { this.root.style.opacity = 0; }
+
+  /** Les blocs arrivent chacun de son bord, l'un après l'autre, et le compteur fait son balayage. */
+  enter() {
+    const { root, $: { dest, speed, tunes, seg, source, card, dock }, size: { h, unit } } = this, down = h - dock.getBoundingClientRect().top + 2 * unit;
+    root.style.transition = 'none';
+    root.style.opacity = '';
+    const at = 420, bottom = (node, delay) => arrive(node, { y: down, s: 0.94 }, { time: 0.72, bounce: 0.2, delay: at + delay, fade: 0 });
+    bottom(speed, 0);
+    bottom(dest, 90);
+    bottom(tunes, 170);
+    arrive(root.querySelector('.clock'), { y: -12 * unit, s: 0.94 }, { time: 0.7, bounce: 0.2, delay: at + 130, fade: 0 });
+    if (!card.hidden) arrive(card, { x: -50 * unit }, { time: 0.7, bounce: 0.16, delay: at + 60, fade: 0 });
+    arrive(seg, { x: 18 * unit }, { time: 0.6, bounce: 0.22, delay: at + 330, fade: 0 });
+    arrive(source, { x: -38 * unit }, { time: 0.6, bounce: 0.1, delay: at + 420, fade: 0 });
+    setTimeout(() => this.gauge.sweep(), at + 380);
   }
 
   /** Toucher : cartes de données. Glisser : change de style. */

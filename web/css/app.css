@@ -607,9 +607,30 @@ input[type="search"]::-webkit-search-cancel-button { display: none; -webkit-appe
 
 /* ------------------------------------------------------------ Démarrage et accueil de la première fois */
 #boot { position: fixed; inset: 0; z-index: 10; overflow: hidden; }
-#boot * { position: absolute; }
+#boot > *, #boot .stage > *, #boot .plate > *, #boot .lines *, #boot .full img { position: absolute; }
 #boot .blank { inset: 0; background: #06080c; }
 @media (prefers-color-scheme: light) { #boot .blank { background: #f3f5f8; } }
+#boot .ground { inset: 0; background: radial-gradient(90% 80% at 50% 42%, #0e1729, #06080c 72%); }
+#boot.light .ground { background: radial-gradient(90% 80% at 50% 42%, #fff, #f3f5f8 72%); }
+#boot .halo { background: radial-gradient(closest-side, rgb(96 160 255 / .42), rgb(76 116 255 / .15) 46%, transparent 74%); opacity: 0; }
+#boot.light .halo { background: radial-gradient(closest-side, rgb(74 126 255 / .26), rgb(74 126 255 / .09) 46%, transparent 74%); }
+#boot .stage > div { inset: 0; }
+#boot .plate { overflow: hidden; opacity: 0; background: linear-gradient(152deg, #fdfdff, #eceff8 34%, #dfe3ee 68%, #d0d5e3); }
+#boot .plate img { inset: 0; width: 100%; height: 100%; }
+#boot .rim { inset: 0; border-radius: inherit; box-shadow: inset 0 0 2.4rem .3rem #fff, inset 0 0 0 .12rem #fff; }
+#boot .sheen { left: 0; top: -10%; width: 36%; height: 120%; background: linear-gradient(90deg, transparent, rgb(255 255 255 / .85), transparent); transform: translateX(-130%) skewX(-18deg); }
+#boot .zone, #boot .wipe { overflow: hidden; }
+#boot .wipe, #boot .full { inset: 0; }
+#boot .front { left: 0; top: 0; width: 100%; background: linear-gradient(transparent, #0a1222 88%); }
+#boot.light .front { background: linear-gradient(rgb(251 252 254 / 0), #fbfcfe 88%); }
+#boot .zone:first-child .front { display: none; }
+#boot .spark { left: 0; top: 0; border-radius: 50%; opacity: 0; background: radial-gradient(closest-side, #fff, rgb(196 226 255 / .96) 9%, rgb(88 158 255 / .52) 25%, rgb(60 110 255 / .16) 50%, transparent 72%); }
+#boot .flash { inset: -20%; opacity: 0; background: radial-gradient(circle at 57% 76%, #f4f9ff, rgb(186 217 255 / .84) 18%, rgb(86 146 255 / .38) 44%, rgb(50 100 255 / 0) 70%); }
+#boot .hello { left: 0; right: 0; text-align: center; color: #fff; }
+#boot.light .hello { color: #10151f; }
+#boot .hello b { display: block; font: 600 4.2rem/1.2 Geist, sans-serif; letter-spacing: -.03em; }
+#boot .hello i { display: inline-block; }
+#boot .hello span { display: block; margin-top: .7rem; font-size: 1.95rem; opacity: 0; }
 #welcome { position: fixed; inset: 0; z-index: 12; display: grid; place-items: center; overflow: auto; padding: calc(var(--top) + 8px) 20px calc(var(--bottom) + 8px); color: #fff; background: radial-gradient(circle at 50% 30%, #22304e, #0b0f1a 62%, #06080c); }
 #welcome .box { width: min(600px, 100%); display: grid; gap: 20px; justify-items: center; text-align: center; }
 #welcome img { width: 128px; height: 128px; border-radius: 30px; box-shadow: 0 20px 50px rgb(0 0 0 / .6); }

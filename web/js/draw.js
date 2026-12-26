@@ -186,11 +186,21 @@ export class Gauge {
   #want = { speed: 0, over: false, limit: null, style: 'arc', night: true, scale: 2 };
   #frame = 0;
   #last = 0;
+  #sweep = null;
 
   constructor(el) {
     this.#glow = Object.assign(document.createElement('canvas'), { className: 'glow' });
     this.#main = document.createElement('canvas');
     el.append(this.#glow, this.#main);
+  }
+
+  /** Balayage de contact, comme sur une vraie voiture : l'aiguille monte au bout du cadran et revient. */
+  sweep(time = 1500) {
+    this.#sweep = { start: performance.now(), time };
+    if (!this.#frame) {
+      this.#last = performance.now();
+      this.#frame = requestAnimationFrame((t) => this.#draw(t));
+    }
   }
 
   set(want) {
@@ -209,12 +219,18 @@ export class Gauge {
     this.#last = now;
     this.#speed += (speed - this.#speed) * (1 - Math.exp(-dt / 0.2));
     this.#alarm += ((over ? 1 : 0) - this.#alarm) * (1 - Math.exp(-dt / 0.14));
-    const still = Math.abs(speed - this.#speed) < 0.05 && Math.abs((over ? 1 : 0) - this.#alarm) < 0.01;
+    let shown = null;
+    if (this.#sweep) {
+      const t = (now - this.#sweep.start) / this.#sweep.time;
+      if (t >= 1) this.#sweep = null;
+      else shown = Math.max(this.#speed, 180 * Math.sin(Math.PI * clamp(t, 0, 1) ** 0.82) ** 1.5);
+    }
+    const still = !this.#sweep && Math.abs(speed - this.#speed) < 0.05 && Math.abs((over ? 1 : 0) - this.#alarm) < 0.01;
     if (still) {
       this.#speed = speed;
       this.#alarm = over ? 1 : 0;
     }
-    drawGauge(this.#main, this.#glow, { speed: this.#speed, alarm: this.#alarm, limit, style, night, scale: Math.min(3, (devicePixelRatio || 1) * scale) });
+    drawGauge(this.#main, this.#glow, { speed: shown ?? this.#speed, alarm: this.#alarm, limit: shown === null ? limit : null, style, night, scale: Math.min(3, (devicePixelRatio || 1) * scale) });
     this.#frame = still ? 0 : requestAnimationFrame((t) => this.#draw(t));
   }
 }

@@ -176,6 +176,9 @@ addEventListener('resize', () => {
   });
 });
 
+/** « Samedi 26 décembre » */
+const today = () => new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()).replace(/^./, (c) => c.toUpperCase());
+
 async function start() {
   apply();
   light(model.night);
@@ -191,10 +194,6 @@ async function start() {
   } else {
     const updated = Date.now() - store.get('updated', 0) < 20000, recent = Date.now() - store.get('left', 0) < 600000;
     store.remove('updated');
-    const landing = () => {
-      const { w, h } = home.size;
-      return home.narrow ? { x: w / 2, y: h * 0.2 } : map.landing;
-    };
     if (!store.get('welcomed')) {
       boot.remove();
       model.settings.driver = (await showWelcome(() => {
@@ -204,7 +203,14 @@ async function start() {
       })) || model.settings.driver;
       store.set('welcomed', true);
     } else {
-      playBoot(boot, { night: model.night, name: model.settings.driver, landing, quick: updated || recent || model.settings.boot === 'short' || params.has('vite') });
+      home.hide();
+      playBoot(boot, {
+        night: model.night, name: model.settings.driver, date: today(), quick: updated || recent || model.settings.boot === 'short' || params.has('vite'),
+        enter() {
+          map.land();
+          home.enter();
+        },
+      });
       if (updated) model.say('Opel Dash est à jour');
     }
   }

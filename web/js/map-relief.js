@@ -3,6 +3,7 @@ import { KINDS, lineColor } from './alerts.js';
 import { clamp, delta, lerp, normalize, settle } from './geo.js';
 import { Liquid } from './liquid.js';
 import { ROAD_LAYERS, flowLayers, mapImages, mapStyle, roadColors } from './map-style.js';
+import { calm } from './spring.js';
 
 const PITCH = 62;
 /** Secondes avant de revenir sur la voiture, en roulant, après un geste. */
@@ -325,6 +326,14 @@ export class ReliefMap {
     this.#seen = '';
   }
 
+  /** Arrivée sur la carte à l'ouverture : la caméra descend du ciel, tourne et se pose derrière la voiture. */
+  land(time = 2.4) {
+    if (!this.map || !this.car.here || calm()) return;
+    this.#settle();
+    this.#blend = { start: performance.now() / 1000, time, x: 0, y: 0, zoom: -2.1, bearing: this.#flat ? 0 : -46, pitch: this.#flat ? 0 : -34, out: true };
+    this.#seen = '';
+  }
+
   /** Début d'un geste : on retient la vue de départ. */
   #grab() {
     const { map } = this;
@@ -368,7 +377,7 @@ export class ReliefMap {
   #blended(to, now) {
     const b = this.#blend;
     if (!b) return to;
-    const t = clamp((now - b.start) / b.time, 0, 1), k = 1 - t * t * t * (t * (6 * t - 15) + 10);
+    const t = clamp((now - b.start) / b.time, 0, 1), k = b.out ? (1 - t) ** 3.6 : 1 - t * t * t * (t * (6 * t - 15) + 10);
     if (t === 1) this.#blend = null;
     return { ...to, center: [to.center[0] + b.x * k, to.center[1] + b.y * k], zoom: to.zoom + b.zoom * k, bearing: to.bearing + b.bearing * k, pitch: to.pitch + b.pitch * k };
   }
