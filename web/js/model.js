@@ -1,7 +1,6 @@
 // Cœur de l'appli : relie le GPS, la carte, le guidage, la musique et les réglages.
 import { Alerts } from './alerts.js';
 import { Emitter, duration, store, wait } from './base.js';
-import { PAINTS } from './car3d.js';
 import { CARDS } from './cards.js';
 import { Chime } from './chime.js';
 import { GAUGES } from './draw.js';
@@ -16,7 +15,9 @@ import { PlaceStore, called, wazeApp } from './places.js';
 import { RoadMatcher } from './roads.js';
 import { travelTime } from './route.js';
 import { FUELS, FuelService, LimitService, WeatherService } from './services.js';
+import { PAINTS } from './scene.js';
 import { SpotifyService } from './spotify.js';
+import { Straight } from './straight.js';
 import { PARIS, isNight, sunDay } from './sun.js';
 import { TiltService } from './tilt.js';
 import { RouteGrid, TrafficService, aheadOnRoad, delayAhead, placeOnRoute } from './traffic.js';
@@ -35,6 +36,8 @@ const SETTINGS = {
   adjust: ['0', ['0', '2', '3', '4', '5', '6']],
   sensors: NO,
   pause: YES,
+  cruise: YES,
+  paint: ['white', Object.keys(PAINTS)],
   // Carte
   view: ['3d', ['3d', '2d']],
   north: NO,
@@ -42,8 +45,6 @@ const SETTINGS = {
   relief: YES,
   spots: ['all', ['all', 'main', 'none']],
   route: ['blue', ['blue', 'cyan', 'violet', 'green', 'pink']],
-  marker: ['car', ['car', 'arrow']],
-  paint: ['white', Object.keys(PAINTS)],
   // Trajet
   guidance: ['opel', ['opel', 'waze']],
   avoidTolls: NO,
@@ -184,6 +185,10 @@ export class Model extends Emitter {
   #cardsUntil = 0;
   #resumed = null;
   #leaving = 0;
+  #straight = new Straight();
+  /** Vue autoroute à montrer, et fin de son aperçu demandé dans les réglages. */
+  cruise = false;
+  trial = 0;
   /** Où l'arrivée a été annoncée : l'adresse exacte peut être bien plus loin, au milieu d'un parc ou d'un centre commercial. */
   #parked = null;
 
@@ -326,7 +331,32 @@ export class Model extends Emitter {
     this.#warn();
     if (this.cards && this.time > this.#cardsUntil) this.toggleCards(false);
     this.spotify.tick(this.music);
+    this.#cruising();
     this.#awake();
+    this.touch();
+  }
+
+  #cruising() {
+    const p = this.nav.phase === 'guiding' ? this.nav.progress : null;
+    const on = this.#straight.update({ now: this.time, kmh: this.gps.lost ? this.car.speed * 3.6 : this.gps.kmh, limit: this.limits.limit, distance: p?.distance ?? null });
+    if (this.trial && this.time > this.trial) this.trial = 0;
+    this.cruise = (on && this.settings.cruise) || this.trial > 0;
+  }
+
+  /** Aperçu de la vue autoroute, depuis les réglages, même à l'arrêt. */
+  tryCruise() {
+    this.emit('close');
+    this.music = this.cards = false;
+    this.trial = Date.now() + 25000;
+    this.cruise = true;
+    this.touch();
+  }
+
+  /** Refermée du doigt : elle ne revient pas tout de suite. */
+  leaveCruise() {
+    this.trial = 0;
+    this.#straight.dismiss();
+    this.cruise = false;
     this.touch();
   }
 

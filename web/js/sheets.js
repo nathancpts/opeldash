@@ -1,7 +1,6 @@
 // Feuilles par-dessus la carte : destination, essence, réglages.
 import { KINDS, detailOf, titleOf } from './alerts.js';
 import { clock, decimal, duration, written } from './base.js';
-import { PAINTS } from './car3d.js';
 import { CARDS } from './cards.js';
 import { GAUGES, drawGauge, rgba } from './draw.js';
 import { distance } from './geo.js';
@@ -14,6 +13,7 @@ import { DEMO_KEY, FREE, googlePage } from './details.js';
 import { MARKS, SLOTS, markFor, searchPlaces, wazeWeb } from './places.js';
 import { signs, travelTime } from './route.js';
 import { FUELS, byPrice } from './services.js';
+import { PAINTS } from './scene.js';
 import { arrive, fromSpot, lastTouched, leave } from './spring.js';
 import { packUp, takeBack } from './transfer.js';
 import { VERSION } from './version.js';
@@ -508,6 +508,7 @@ export class Sheets {
         model.say('Réglages copiés');
       }, () => model.say('L’iPad a refusé la copie, réessaie'));
     } else if (hit('unpack')) takeBack().then((said) => said && model.say(said));
+    else if (hit('trial')) model.tryCruise();
     else if (hit('side')) {
       this.#help = !this.#help;
       this.#fill();
@@ -530,6 +531,9 @@ const ROOMS = {
       ${u.row('volume-1', 'c-amber', 'Son au dépassement', '', u.toggle('beep'))}
       ${u.row('sliders-horizontal', 'c-violet', 'Vitesse ultra-précise', `Ajoute les capteurs de mouvement de l’iPad${m.gps.sharp ? ' : actifs en ce moment' : '. Il redemande l’accord à chaque ouverture'}`, u.toggle('sensors'))}
       ${u.tall('gauge', 'c-blue', 'Coller au compteur de ta voiture', 'Opel Dash montre ta vitesse réelle. Un compteur d’origine affiche toujours un peu plus.', u.chips('adjust', [['0', 'Vitesse réelle'], ['2', '+2 %'], ['3', '+3 %'], ['4', '+4 %'], ['5', '+5 %'], ['6', '+6 %']]))}</div>
+      <h3>Vue autoroute</h3><div class="group">
+      ${u.row('car-front', 'c-violet', 'Ta voiture sur la route', 'Un panneau s’ouvre à gauche sur les longues lignes droites, et se referme avant ta sortie', u.toggle('cruise'))}
+      ${m.settings.cruise ? u.tall('palette', 'c-amber', 'Couleur de la voiture', '', `<div class="tones">${Object.entries(PAINTS).map(([k, p]) => `<button data-set="paint:${k}" class="${m.settings.paint === k ? 'on' : ''}" style="--tone:rgb(${p.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.45))).join(' ')})" aria-label="${p.title}"></button>`).join('')}</div>`) + u.row('eye', 'c-blue', 'Essayer', 'Même à l’arrêt', '<div class="chips"><button data-trial>Voir</button></div>') : ''}</div>
       <h3>Fatigue</h3><div class="group">${u.row('coffee', 'c-amber', 'Rappel de pause', 'Après deux heures de route', u.toggle('pause'))}</div>`,
   },
   map: {
@@ -540,10 +544,7 @@ const ROOMS = {
       ${u.row('zoom-in', 'c-teal', 'Zoom', '', u.pick('zoom', [['near', 'Proche'], ['normal', 'Normal'], ['far', 'Large']]))}
       ${u.row('building-2', 'c-grey', 'Immeubles en relief', '', u.toggle('relief'))}
       ${u.row('landmark', 'c-violet', 'Lieux', 'Monuments, parcs, gares, stations', u.pick('spots', [['all', 'Tous'], ['main', 'Célèbres'], ['none', 'Aucun']]))}
-      ${u.tall('route', 'c-blue', 'Couleur du trajet', '', `<div class="tones">${Object.entries(ROUTE_TONES).map(([k, t]) => `<button data-set="route:${k}" class="${m.settings.route === k ? 'on' : ''}" style="--tone:${t.day[0]}" aria-label="${t.title}"></button>`).join('')}</div>`)}</div>
-      <h3>Ta voiture</h3><div class="group">
-      ${u.row('car', 'c-violet', 'Sur la carte', '', u.pick('marker', [['car', 'Voiture'], ['arrow', 'Flèche']]))}
-      ${m.settings.marker === 'car' ? u.tall('palette', 'c-amber', 'Peinture', '', `<div class="tones">${Object.entries(PAINTS).map(([k, p]) => `<button data-set="paint:${k}" class="${m.settings.paint === k ? 'on' : ''}" style="--tone:rgb(${p.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.6 * 1.02))).join(' ')})" aria-label="${p.title}"></button>`).join('')}</div>`) : ''}</div>`,
+      ${u.tall('route', 'c-blue', 'Couleur du trajet', '', `<div class="tones">${Object.entries(ROUTE_TONES).map(([k, t]) => `<button data-set="route:${k}" class="${m.settings.route === k ? 'on' : ''}" style="--tone:${t.day[0]}" aria-label="${t.title}"></button>`).join('')}</div>`)}</div>`,
   },
   route: {
     title: 'Trajet', icon: 'navigation', color: 'c-violet',

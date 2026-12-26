@@ -21,6 +21,7 @@ import { inMeters, manoeuvre, warning } from '../web/js/phrases.js';
 import { bestVoice, openPack } from '../web/js/voice.js';
 import { base64url, pickDevice, readAlbums, readPlayer, readPlaylists, readQueue, readRecent, readSearch } from '../web/js/spotify.js';
 import { packUp, unpack } from '../web/js/transfer.js';
+import { Straight } from '../web/js/straight.js';
 import { bestLyrics, lineAt, parseLyrics, simplified } from '../web/js/lyrics.js';
 import { reliefZoom } from '../web/js/map-relief.js';
 import { RoadMatcher } from '../web/js/roads.js';
@@ -703,4 +704,30 @@ test('réglages copiés puis repris dans une nouvelle installation, sans ce qui 
   assert.equal(store.get('set.paint'), 'blue');
   assert.equal(store.get('trip'), null);
   assert.equal(store.get('leg'), null);
+});
+
+test('vue autoroute : après une longue ligne droite seulement, et elle s’efface avant la sortie', () => {
+  const run = (list, w = new Straight(), t = 1e9) => { for (const [seconds, state] of list) for (let i = 0; i < seconds; i++) w.update({ now: (t += 1000), ...state }); return [w, t]; };
+  const fast = { kmh: 128, limit: 130, distance: null };
+  assert.equal(run([[40, fast]])[0].on, false, 'pas tout de suite');
+  assert.equal(run([[50, fast]])[0].on, true);
+  assert.equal(run([[300, { kmh: 50, limit: 50, distance: null }]])[0].on, false, 'jamais en ville');
+  assert.equal(run([[300, { kmh: 84, limit: 80, distance: null }]])[0].on, false, 'ni sur une petite route');
+  assert.equal(run([[50, { kmh: 110, limit: null, distance: null }]])[0].on, true, 'limitation inconnue : la vitesse suffit');
+  assert.equal(run([[300, { ...fast, distance: 3000 }]])[0].on, false, 'une sortie trop proche');
+  let [w, t] = run([[50, { ...fast, distance: 20000 }]]);
+  assert.equal(w.on, true);
+  [w, t] = run([[2, { ...fast, distance: 1700 }]], w, t);
+  assert.equal(w.on, false, 'la sortie approche');
+  [w, t] = run([[50, fast], [10, { ...fast, kmh: 30 }]], w, t);
+  assert.equal(w.on, true, 'un simple ralentissement ne la ferme pas');
+  [w, t] = run([[10, { ...fast, kmh: 30 }]], w, t);
+  assert.equal(w.on, false);
+  [w, t] = run([[60, fast]], w, t);
+  assert.equal(w.on, true);
+  w.dismiss(t);
+  [w, t] = run([[600, fast]], w, t);
+  assert.equal(w.on, false, 'fermée du doigt : elle ne revient pas tout de suite');
+  [w, t] = run([[400, fast]], w, t);
+  assert.equal(w.on, true);
 });

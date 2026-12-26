@@ -4,7 +4,7 @@ import { clamp } from './geo.js';
 
 const RAD = Math.PI / 180;
 
-/** Peintures. */
+/** Peintures : couleur, et part de métal. */
 export const PAINTS = {
   white: { title: 'Blanc', rgb: [0.86, 0.87, 0.89], metal: 0.12 },
   black: { title: 'Noir', rgb: [0.012, 0.013, 0.016], metal: 0.3 },
@@ -61,7 +61,7 @@ void main() {
   } else if (uKind == 4) {
     c = vec3(.05) + vec3(.9, .95, 1.) * .4; glow = mix(vec3(.55), vec3(1.7, 1.85, 2.1), uNight);
   } else if (uKind == 5) {
-    c = vec3(.16, .004, .006); glow = vec3(1.9, .055, .05) * (mix(.10, .55, uNight) + uBrake * 1.5);
+    c = vec3(.16, .004, .006); glow = vec3(1.9, .05, .045) * (mix(.12, .5, uNight) + uBrake * 1.2);
   } else if (uKind == 6) {
     float on = vP.x > 0. ? uBlink.x : uBlink.y; c = vec3(.10, .04, .005); glow = vec3(2.3, .95, .06) * on;
   } else if (uKind == 7) {
@@ -97,18 +97,18 @@ void main() {
   float m = fwidth(s) * .8 + .03, k = mod(s + uTravel, 12.), dash = smoothstep(0., m, k) * (1. - smoothstep(4.4, 4.4 + m, k));
   float paint = max(line(a - 1.78, .075) * dash, line(a - 4.95, .075) * .8);
   // Trajet : un tapis de lumière, avec une onde qui file vers l'avant.
-  float path = smoothstep(2.3, 5.5, s) * (1. - smoothstep(60., 120., s)) * uRoute, core = 1. - smoothstep(.98, 1.06 + fwidth(t), a), wave = pow(fract((s - uNow * 16.) / 34.), 6.);
+  float path = smoothstep(2.3, 5.5, s) * (1. - smoothstep(60., 120., s)) * uRoute, core = 1. - smoothstep(.98, 1.06 + fwidth(t), a), w = fract((s - uNow * 14.) / 46.), wave = pow(smoothstep(0., .62, w) * (1. - smoothstep(.62, 1., w)), 2.2);
   vec3 light = vec3(0.);
   c = mix(c, uTone, core * path * mix(.94, .90, uNight));
   c += uTone * wave * core * path * .5;
   light += uTone * exp(-max(0., a - 1.) * 2.6) * path * mix(.10, .22, uNight) * (1. - core);
   // Danger devant : la voie rougit à sa vraie distance.
   float peril = smoothstep(uHazard.x - 2., uHazard.x + 2., s) * (1. - smoothstep(uHazard.y - 2., uHazard.y + 2., s)) * (1. - smoothstep(1.55, 1.7, a));
-  c = mix(c, uAlarm, peril * .92);
+  c = mix(c, uAlarm, peril * mix(.86, .8, uNight));
   c = mix(c, mix(vec3(.93, .95, .98), vec3(.72, .78, .90), uNight), paint * (1. - core * path) * mix(.94, .8, uNight));
   light += vec3(.80, .88, 1.) * (beam(.74) + beam(-.74)) * uLight * .55;
   vec2 b = vec2(t * .8, (s + 2.5) * 1.1);
-  light += vec3(1., .05, .035) * exp(-dot(b, b) * 1.1) * (uBrake * mix(.35, .75, uNight) + uNight * .13);
+  light += vec3(1., .05, .035) * exp(-dot(b, b) * 1.1) * (uBrake * mix(.22, .42, uNight) + uNight * .09);
   light += vec3(1., .5, .05) * (uBlink.x * exp(-dot(vec2(t - 1.5, (s + 1.6) * .8), vec2(t - 1.5, (s + 1.6) * .8)) * 1.6) + uBlink.y * exp(-dot(vec2(t + 1.5, (s + 1.6) * .8), vec2(t + 1.5, (s + 1.6) * .8)) * 1.6)) * .7;
   light *= near * mix(1., far, .5) * edge;
   o = vec4(c * alpha + light, alpha);
@@ -129,9 +129,9 @@ const mul = (a, b) => {
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
   return o;
 };
-const lens = (fov, aspect, near = 0.2, far = 400) => {
+const lens = (fov, aspect, low = 0, near = 0.2, far = 400) => {
   const f = 1 / Math.tan((fov * RAD) / 2);
-  return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0];
+  return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, low, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0];
 };
 const unit = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -145,12 +145,33 @@ const spinY = (a) => { const [s, c] = [Math.sin(a), Math.cos(a)]; return [c, 0, 
 const spinZ = (a) => { const [s, c] = [Math.sin(a), Math.cos(a)]; return [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; };
 const move = (x, y, z, sx = 1) => [sx, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
 
-/** Points de vue : [tour en degrés depuis l'arrière, hauteur en degrés, distance, ouverture, point visé en avant de la voiture, sa hauteur]. */
+/** Points de vue, derrière la voiture : hauteur en degrés, distance, ouverture, point visé en avant de la voiture, sa hauteur, et de combien il descend dans l'image. */
 export const VIEWS = {
-  drive: { turn: 0, rise: 16.5, away: 13.6, fov: 32, ahead: 2.6, up: 0.75 },
-  fast: { turn: 0, rise: 13.5, away: 14.4, fov: 37, ahead: 3.8, up: 0.95 },
-  parked: { turn: 214, rise: 9, away: 11, fov: 29, ahead: 0.15, up: 0.3 },
+  drive: { rise: 11.6, away: 13.6, fov: 32, ahead: 2.6, up: 0.75, low: 0.25 },
+  fast: { rise: 9.8, away: 14.6, fov: 36, ahead: 3.6, up: 0.9, low: 0.25 },
 };
+
+/** Un point tous les deux mètres : la route telle qu'elle est vraiment devant la voiture, dans son repère, angles adoucis. */
+export function ahead(car, count = 90) {
+  const t = car.trace;
+  if (!t || !car.here) return null;
+  const { line, at } = t, from = line.position(at), m = 111194.93, k = m * Math.cos(from.lat * RAD), a = car.course * RAD, [s, c] = [Math.sin(a), Math.cos(a)];
+  let out = [], last = null;
+  for (let i = 0; i < count; i++) {
+    const d = at + i * 2;
+    if (d > line.length) {
+      // Bout du tracé : la route continue tout droit.
+      const p = out[out.length - 1] ?? [0, 0], q = out[out.length - 2] ?? [0, -2];
+      out.push([2 * p[0] - q[0], 2 * p[1] - q[1]]);
+      continue;
+    }
+    last = line.position(d);
+    const e = (last.lon - from.lon) * k, n = (last.lat - from.lat) * m;
+    out.push([-(e * c - n * s), e * s + n * c]);
+  }
+  for (let pass = 0; pass < 4; pass++) out = out.map((p, i) => (i === 0 || i === count - 1 ? p : [(out[i - 1][0] + 2 * p[0] + out[i + 1][0]) / 4, (out[i - 1][1] + 2 * p[1] + out[i + 1][1]) / 4]));
+  return out;
+}
 
 /** Tranches de la chaussée, plus serrées près de la voiture. */
 const STEPS = Array.from({ length: 96 }, (_, i) => -12 + 12 * (i / 14) + (i > 14 ? ((i - 14) / 81) ** 1.7 * 170 : 0));
@@ -171,15 +192,12 @@ export class Scene {
   /** GPS perdu : la voiture devient translucide. */
   ghost = false;
   working = false;
-  parked = true;
 
   #gl = null;
   #kit = null;
   #canvas;
   #size = { w: 0, h: 0 };
-  #view = { ...VIEWS.parked };
-  #held = null;
-  #spin = { turn: 0, rise: 0, until: 0 };
+  #view = { ...VIEWS.drive };
   #travel = 0;
   #wheel = 0;
   #steer = 0;
@@ -197,18 +215,6 @@ export class Scene {
   constructor(canvas, { source = 'img/voiture.bin', shade = 'img/voiture-ombre.png' } = {}) {
     this.#canvas = canvas;
     this.#load(source, shade).catch((e) => console.warn('Voiture en volume absente :', e.message));
-    canvas.addEventListener('pointerdown', (e) => {
-      this.#held = { x: e.clientX, y: e.clientY };
-      canvas.setPointerCapture?.(e.pointerId);
-    });
-    canvas.addEventListener('pointermove', (e) => {
-      if (!this.#held) return;
-      this.#spin.turn -= (e.clientX - this.#held.x) * 0.55;
-      this.#spin.rise = clamp(this.#spin.rise + (e.clientY - this.#held.y) * 0.25, -7, 48);
-      this.#held = { x: e.clientX, y: e.clientY };
-      this.#spin.until = this.#now + 6;
-    });
-    for (const n of ['pointerup', 'pointercancel']) canvas.addEventListener(n, () => { this.#held = null; });
   }
 
   async #load(source, shade) {
@@ -242,16 +248,8 @@ export class Scene {
     if (!this.working || !this.#resize()) return;
     const ease = (tau) => 1 - Math.exp(-dt / tau), { speed } = this;
     this.#still = speed < 0.4 ? this.#still + dt : 0;
-    this.parked = this.#still > 5 && !this.guiding;
-    const to = this.parked ? VIEWS.parked : mixView(VIEWS.drive, VIEWS.fast, clamp((speed - 14) / 20, 0, 1)), v = this.#view, k = ease(this.parked ? 0.9 : 0.55);
-    // La caméra tourne par le plus court chemin, et la voiture garée pivote très lentement.
-    const sway = this.parked ? Math.sin(now * 0.16) * 16 : 0;
-    v.turn += ((((to.turn + sway - v.turn) % 360) + 540) % 360 - 180) * k;
-    for (const n of ['rise', 'away', 'fov', 'ahead', 'up']) v[n] += (to[n] - v[n]) * k;
-    if (!this.#held && now > this.#spin.until) {
-      this.#spin.turn += (Math.round(this.#spin.turn / 360) * 360 - this.#spin.turn) * ease(0.5);
-      this.#spin.rise += -this.#spin.rise * ease(0.5);
-    }
+    const to = mixView(VIEWS.drive, VIEWS.fast, clamp((speed - 14) / 20, 0, 1)), v = this.#view, k = ease(0.55);
+    for (const n of Object.keys(to)) v[n] += (to[n] - v[n]) * k;
     // Freinage lu sur la vitesse : l'écart avec sa version lissée.
     this.#slow += (speed - this.#slow) * ease(0.45);
     this.#push += (clamp((speed - this.#slow) / 0.45, -9, 9) - this.#push) * ease(0.4);
@@ -288,9 +286,9 @@ export class Scene {
 
   #draw() {
     const gl = this.#gl, { car, road, shade, halo, parts, quad, shadow, hubs } = this.#kit, v = this.#view, { width: w, height: h } = this.#canvas, night = this.night ? 1 : 0;
-    const turn = (v.turn + this.#spin.turn) * RAD, rise = clamp(v.rise + this.#spin.rise, 3, 70) * RAD, to = [0, v.up, v.ahead];
-    const eye = [to[0] + Math.sin(turn) * Math.cos(rise) * v.away, to[1] + Math.sin(rise) * v.away, to[2] - Math.cos(turn) * Math.cos(rise) * v.away];
-    const cam = mul(lens(v.fov, w / h), look(eye, to));
+    const rise = v.rise * RAD, to = [0, v.up, v.ahead];
+    const eye = [0, to[1] + Math.sin(rise) * v.away, to[2] - Math.cos(rise) * v.away];
+    const cam = mul(lens(v.fov, w / h, v.low), look(eye, to));
     const blink = this.signal && (this.#now * 1000) % 720 < 390 ? 1 : 0, sides = [this.signal < 0 ? blink : 0, this.signal > 0 ? blink : 0], lit = this.night ? 1 : 0;
 
     gl.viewport(0, 0, w, h);
@@ -374,9 +372,9 @@ export class Scene {
       gl.uniform3fv(halo.uTone, tone.map((c) => c * power * facing));
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     };
-    const rear = (night ? 0.34 : 0.02) + this.#brake * (night ? 0.75 : 0.45);
-    for (const x of [0.5, -0.5, 0]) flare([x, 0.965, -1.62], 260, [1, 0.07, 0.05], rear * (x ? 0.9 : 0.6));
-    for (const x of [0.68, -0.68]) flare([x, 0.655, 2.24], 320, [0.72, 0.84, 1], night ? 0.75 : 0.12);
+    const rear = (night ? 0.2 : 0.01) + this.#brake * (night ? 0.42 : 0.3);
+    for (const x of [0.52, -0.52]) flare([x, 0.965, -1.62], 150, [1, 0.07, 0.05], rear);
+    for (const x of [0.68, -0.68]) flare([x, 0.655, 2.24], 300, [0.72, 0.84, 1], night ? 0.75 : 0.12);
     gl.depthMask(true);
     gl.bindVertexArray(null);
   }

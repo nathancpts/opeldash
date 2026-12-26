@@ -1,6 +1,5 @@
 // Carte de l'appli : elle suit la voiture et tourne dans le sens de la route. En 3D inclinée, ou en 2D vue de dessus.
 import { KINDS, lineColor } from './alerts.js';
-import { Car3D } from './car3d.js';
 import { bearing, clamp, delta, lerp, normalize, settle } from './geo.js';
 import { Liquid } from './liquid.js';
 import { ROAD_LAYERS, ROUTE_TONES, flowLayers, mapImages, mapStyle, roadColors } from './map-style.js';
@@ -66,7 +65,7 @@ export class ReliefMap {
   #night = true;
   #anchor = 0.6;
   #size = { w: 0, h: 0 };
-  #view = { zoom: 16.8, bearing: 0, spin: 0, anchor: 0.6, room: 0, pitch: PITCH };
+  #view = { zoom: 16.8, bearing: 0, spin: 0, anchor: 0.6, room: 0, lead: 0, pitch: PITCH };
   #flat = false;
   #room = 0;
   #extra = 0;
@@ -90,10 +89,8 @@ export class ReliefMap {
   #incidents = [];
   #flow = null;
   /** Choix des réglages : { north, zoom, relief, spots, tone }. */
-  #taste = { north: false, zoom: 'normal', relief: true, spots: 'all', tone: 'blue', marker: 'car', paint: 'white' };
+  #taste = { north: false, zoom: 'normal', relief: true, spots: 'all', tone: 'blue' };
   liquid = new Liquid();
-  /** La voiture en volume, à la place de la flèche. */
-  model = new Car3D();
 
   constructor(root, car, puck, onFollow) {
     this.root = root;
@@ -150,9 +147,6 @@ export class ReliefMap {
       this.#paintFlow();
       this.#paintHazards();
       this.#paintIncidents();
-      this.model.night = this.#night;
-      if (!map.getLayer('car')) map.addLayer(this.model);
-      this.#tint();
       this.liquid.attach(map);
       this.#split = this.#trimmed = -1e9;
       this.#turnAt = null;
@@ -211,6 +205,13 @@ export class ReliefMap {
 
   /** Largeur libre à gauche du panneau musique. */
   set free(v) { this.#room = this.#size.w - v; }
+  /** Couleur du trajet, de 0 à 1. */
+  get tone() {
+    const hex = parseInt(ROUTE_TONES[this.#taste.tone][this.#night ? 'night' : 'day'][0].slice(1), 16);
+    return [hex >> 16, (hex >> 8) & 255, hex & 255].map((v) => v / 255);
+  }
+  /** Largeur prise à gauche par la vue autoroute. */
+  lead = 0;
 
   get landing() { return { x: this.#size.w / 2, y: this.#size.h * this.#anchor }; }
 
@@ -228,28 +229,11 @@ export class ReliefMap {
     }
     this.#shape();
     this.#names();
-    this.#tint();
-  }
-
-  /** Halo de la voiture, de la couleur du trajet. */
-  #tint() {
-    const hex = parseInt(ROUTE_TONES[this.#taste.tone][this.#night ? 'night' : 'day'][0].slice(1), 16);
-    this.model.tone = [hex >> 16, (hex >> 8) & 255, hex & 255].map((v) => v / 255);
-    this.model.paint = this.#taste.paint;
-    this.map?.triggerRepaint();
-  }
-
-  /** Clignotant : -1 à gauche, 1 à droite, 0 éteint. */
-  set signal(v) {
-    if (this.model.signal === v) return;
-    this.model.signal = v;
-    this.map?.triggerRepaint();
   }
 
   /** Position perdue : la voiture n'est plus qu'une estimation. */
   set ghost(v) {
     this.puck.el.classList.toggle('guess', v);
-    this.model.ghost = v;
   }
 
   #names() {
@@ -350,7 +334,7 @@ export class ReliefMap {
 
   /** Vue voulue, tout de suite. */
   #settle() {
-    this.#view = { zoom: this.#zoom, bearing: this.#course, spin: 0, anchor: this.#anchor, room: this.#room, pitch: this.#tilt };
+    this.#view = { zoom: this.#zoom, bearing: this.#course, spin: 0, anchor: this.#anchor, room: this.#room, lead: this.lead, pitch: this.#tilt };
   }
 
   set night(v) {
@@ -419,7 +403,7 @@ export class ReliefMap {
     if (asked && !this.#centered) this.follow();
     this.#endTour();
     const points = asked ? line.rest(along) : line.points, step = Math.ceil(points.length / 1500), few = points.filter((_, i) => i % step === 0 || i === points.length - 1);
-    const { w } = this.#size, side = w * 0.07, cam = wholeRoute(few, this.#size, { top: this.frame.top, bottom: this.frame.bottom, left: side, right: side + Math.max(0, this.#room) });
+    const { w } = this.#size, side = w * 0.07, cam = wholeRoute(few, this.#size, { top: this.frame.top, bottom: this.frame.bottom, left: side + this.lead, right: side + Math.max(0, this.#room) });
     // Un trajet minuscule ne gagne rien à être vu de plus haut.
     if (!asked && cam.zoom > this.#view.zoom - 0.8) return;
     const tone = ROUTE_TONES[this.#taste.tone][this.#night ? 'night' : 'day'], round = { 'line-cap': 'round', 'line-join': 'round' };
@@ -510,7 +494,7 @@ export class ReliefMap {
       zoom: v.zoom + this.#extra,
       bearing: v.bearing,
       pitch: v.pitch,
-      padding: { top, bottom, left: 0, right: Math.max(0, v.room) },
+      padding: { top, bottom, left: Math.max(0, v.lead), right: Math.max(0, v.room) },
     };
   }
 
@@ -547,7 +531,8 @@ export class ReliefMap {
       }
       v.anchor += (this.#anchor - v.anchor) * (1 - Math.exp(-dt / 0.25));
       v.room += (this.#room - v.room) * (1 - Math.exp(-dt / 0.25));
-      const id = [car.here.lat.toFixed(7), car.here.lon.toFixed(7), v.zoom.toFixed(3), v.bearing.toFixed(2), v.anchor.toFixed(4), v.room.toFixed(1), v.pitch.toFixed(2), this.#extra.toFixed(2)].join();
+      v.lead += (this.lead - v.lead) * (1 - Math.exp(-dt / 0.25));
+      const id = [car.here.lat.toFixed(7), car.here.lon.toFixed(7), v.zoom.toFixed(3), v.bearing.toFixed(2), v.anchor.toFixed(4), v.room.toFixed(1), v.lead.toFixed(1), v.pitch.toFixed(2), this.#extra.toFixed(2)].join();
       const high = this.#tour ? this.#touring(now) : 0;
       if (id !== this.#seen || this.#blend || this.#tour) {
         this.#seen = id;
@@ -555,13 +540,8 @@ export class ReliefMap {
         map.jumpTo(this.#tour ? between(cam, this.#tour.cam, high) : cam);
       }
     }
-    const solid = this.#taste.marker === 'car' && this.model.working, p = map.project([car.here.lon, car.here.lat]), { w, h } = this.#size;
-    this.model.size = 0.78 + 0.22 * clamp(map.getPitch() / 50, 0, 1);
-    this.model.place = solid ? { lat: car.here.lat, lon: car.here.lon, course: car.course } : null;
-    if (solid) {
-      this.puck.hide();
-      if (this.model.tick(dt, { speed: car.rolling ?? car.speed, course: car.course })) map.triggerRepaint();
-    } else if (p.x > -60 && p.x < w + 60 && p.y > -60 && p.y < h + 60) this.puck.place(p.x, p.y, delta(map.getBearing(), car.course), map.getPitch());
+    const p = map.project([car.here.lon, car.here.lat]), { w, h } = this.#size;
+    if (p.x > -60 && p.x < w + 60 && p.y > -60 && p.y < h + 60) this.puck.place(p.x, p.y, delta(map.getBearing(), car.course), map.getPitch());
     else this.puck.hide();
     if (this.#route) this.#paintRoute(false);
   }

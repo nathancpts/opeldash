@@ -320,6 +320,61 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .green { color: var(--green); } .blue { color: var(--blue); } .red { color: var(--red); } .amber { color: var(--amber); } .indigo { color: var(--indigo); }
 .sun .wide { display: block; }
 
+/* ------------------------------------------------------------ Vue autoroute : à gauche, seulement sur les longues lignes droites */
+.cruise { --cabin: radial-gradient(120% 58% at 50% 42%, #1d2433 0%, #0f131b 54%, #090b10 100%); --edge-1: rgb(255 255 255 / .09); --tile: rgb(255 255 255 / .06); position: absolute; z-index: 4; left: 0; top: 0; bottom: 0; width: 41rem; overflow: hidden; border-radius: 0 3.8rem 3.8rem 0; background: var(--cabin); box-shadow: 0 0 6rem -.6rem var(--drop), inset 0 0 0 1px var(--edge-1); touch-action: pan-y; }
+.day .cruise { --cabin: linear-gradient(180deg, #fff 0%, #eef1f6 48%, #dfe3ec 100%); --edge-1: rgb(255 255 255 / .9); --tile: rgb(255 255 255 / .85); }
+.cruise .scene { position: absolute; left: 0; top: 7rem; width: 100%; height: calc(100% - 22rem); pointer-events: none; -webkit-mask: linear-gradient(#000 80%, transparent 97%); mask: linear-gradient(#000 80%, transparent 97%); }
+.pace { position: absolute; left: 2.8rem; top: calc(var(--top) + .6rem); }
+.kmh2 { display: block; font: 500 14.4rem/.8 var(--num); font-stretch: 100%; letter-spacing: -.055em; margin-left: -.06em; font-variant-numeric: tabular-nums; transition: color .25s; }
+.kmh2.three { font-size: 12.8rem; line-height: .9; }
+.unit2 { display: flex; align-items: center; gap: 1.4rem; margin-top: 1.5rem; font-size: 1.9rem; color: var(--soft); white-space: nowrap; }
+.unit2 i { display: flex; align-items: center; gap: .6rem; padding: .3rem 1.1rem .3rem .8rem; border-radius: 1.4rem; background: var(--tile); color: rgb(var(--ink)); font-size: 1.6rem; font-weight: 600; }
+.unit2 em { font-style: normal; }
+.unit2 svg { color: var(--red); transition: transform .8s var(--ease); }
+.sign2 { position: absolute; right: 2.6rem; top: calc(var(--top) + .4rem); width: 8.4rem; height: 8.4rem; border-radius: 50%; border: .95rem solid #e3212b; background: #fff; color: #10151f; display: grid; place-items: center; font: 700 3.7rem/1 var(--num); font-stretch: 100%; letter-spacing: -.045em; box-shadow: 0 .8rem 2rem -.6rem rgb(0 0 0 / .5); }
+.sign2.long { font-size: 2.8rem; }
+.track { position: absolute; left: 2.8rem; right: 2.8rem; top: calc(var(--top) + 17.4rem); height: .6rem; border-radius: .3rem; background: var(--faint); }
+.track i { position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(90deg, #38d3ff, #2f7bff); transform-origin: 0 50%; transform: scaleX(0); }
+.track em { position: absolute; top: -.5rem; width: .4rem; height: 1.6rem; margin-left: -.2rem; border-radius: .2rem; background: #e3212b; }
+.cruise.over .kmh2 { color: var(--alarm); }
+.cruise.over .track i { background: var(--alarm); }
+.cruise.over .sign2 { animation: beat .6s ease-in-out infinite alternate; }
+.cruise.over::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 .3rem rgb(255 69 58 / .9), inset 0 0 9rem rgb(255 59 48 / .34); animation: alarm 1s ease-in-out infinite alternate; }
+@keyframes alarm { from { opacity: .45; } to { opacity: 1; } }
+/* Languette : elle rend tout l'écran à la carte. */
+.fold { position: absolute; right: .6rem; top: 50%; width: 3rem; height: 7rem; margin-top: -3.5rem; border-radius: 1.5rem; display: grid; place-items: center; color: var(--soft); background: var(--tile); }
+.fold::before { content: ""; position: absolute; inset: -1.6rem -.6rem -1.6rem -2rem; }
+.trial { position: absolute; left: 50%; top: calc(var(--top) + 19.6rem); transform: translateX(-50%); height: 4.4rem; padding: 0 .5rem 0 1.8rem; border-radius: 2.2rem; display: flex; align-items: center; gap: 1.2rem; font-size: 1.7rem; font-weight: 600; background: var(--tile); }
+.trial span { height: 3.4rem; padding: 0 1.4rem; border-radius: 1.7rem; display: grid; place-items: center; background: rgb(var(--ink)); color: var(--on-ink); }
+.song2 { position: absolute; left: 1.6rem; right: 1.6rem; bottom: max(1.6rem, calc(env(safe-area-inset-bottom) - .2rem)); height: 19rem; border-radius: 3rem; padding: 1.5rem; overflow: hidden; isolation: isolate; color: #fff; display: grid; grid-template-columns: 8.4rem minmax(0, 1fr); grid-template-rows: 8.4rem auto 1fr; column-gap: 1.5rem; align-items: center; background: linear-gradient(150deg, rgb(var(--art, 52 86 190) / .9), rgb(var(--art2, 92 58 180) / .86)), #10131b; box-shadow: 0 1.6rem 3.4rem -1.4rem rgb(var(--art, 52 86 190) / .7), inset 0 1px 0 rgb(255 255 255 / .22); }
+.song2::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgb(8 10 16 / .12), rgb(8 10 16 / .46)); }
+.song2 .aura { mix-blend-mode: screen; opacity: .5; }
+.song2 .art { width: 8.4rem; height: 8.4rem; border-radius: 1.9rem; box-shadow: 0 .8rem 2rem -.6rem rgb(0 0 0 / .6); }
+.song2 .names { min-width: 0; }
+.song2 .title { font-size: 2.2rem; line-height: 1.2; font-weight: 650; letter-spacing: -.012em; }
+.song2 .artist { font-size: 1.75rem; line-height: 1.3; margin-top: .3rem; color: rgb(255 255 255 / .78); }
+.song2 .artist.sung { color: #fff; font-weight: 600; }
+.song2 .bar { grid-column: 1 / -1; margin-top: 1.4rem; background: rgb(255 255 255 / .26); }
+.song2 .bar i { background: #fff; }
+.song2 .transport { grid-column: 1 / -1; justify-content: center; gap: 3.4rem; align-self: end; }
+.song2 .transport button { height: 5.4rem; min-width: 5.6rem; }
+.song2 .transport .main { width: 5.4rem; min-width: 5.4rem; background: #fff; color: #10131b; }
+.cruising:not(.stacked) .dock { grid-template-columns: minmax(0, 37rem); }
+.cruising .notes { left: calc(var(--lead, 0px) + var(--m)); }
+/* iPad debout : le même panneau, en bas. */
+.stacked .cruise { top: auto; right: 0; width: auto; height: var(--cruise-h); border-radius: 3.8rem 3.8rem 0 0; }
+.stacked .cruise .scene { top: 3rem; width: 46.6rem; height: calc(100% - 3rem); -webkit-mask: linear-gradient(90deg, #000 82%, transparent 99%); mask: linear-gradient(90deg, #000 82%, transparent 99%); }
+.stacked .pace { top: 2.2rem; }
+.stacked .sign2 { right: auto; left: 34.6rem; top: 2.4rem; }
+.stacked .track { top: 19rem; right: auto; width: 40.4rem; }
+.stacked .trial { left: 23rem; top: 21.4rem; }
+.stacked .fold { right: auto; left: 26rem; top: .6rem; width: 7rem; height: 2.2rem; margin: 0; }
+.stacked .fold svg { transform: rotate(-90deg); width: 1.8rem; height: 1.8rem; }
+.stacked .song2 { left: 47.4rem; top: 1.6rem; height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto auto; padding: 1.8rem; }
+.stacked .song2 .art { width: auto; height: 100%; aspect-ratio: 1; justify-self: center; max-width: 100%; border-radius: 2.4rem; }
+.stacked .song2 .names { margin-top: 1.5rem; text-align: center; }
+.stacked .song2 .transport { margin-top: 1rem; }
+
 /* ------------------------------------------------------------ Musique */
 .pane .tunes { display: none; }
 .pane .dock { grid-template-columns: minmax(0, 1fr) auto; }
