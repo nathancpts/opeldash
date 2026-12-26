@@ -81,7 +81,8 @@ export function readRoute(reply) {
       step.road = road = next?.type === 27 ? roadName(next.street_names?.[0]) : null;
     }
     const exit = texts(sign.exit_number_elements)[0];
-    if (exit && (m.type === 20 || m.type === 21)) step.text = `Prenez la sortie ${exit}${m.type === 20 ? ' à droite' : ' à gauche'}`;
+    if (exit && (m.type === 20 || m.type === 21)) step.number = exit;
+    if (step.number) step.text = `Prenez la sortie ${exit}${m.type === 20 ? ' à droite' : ' à gauche'}`;
     const branch = texts(sign.exit_branch_elements)[0], toward = texts(sign.exit_toward_elements).slice(0, 2);
     if (branch) step.road = roadName(branch);
     if (toward.length) step.toward = toward.join(', ');
@@ -116,8 +117,12 @@ export function sentence(step) {
   return parts.join(', ');
 }
 
-/** Ligne affichée sous la distance : ce qu'on lit sur les panneaux. */
-export const caption = (step) => step.road ?? (step.toward ? 'Direction ' + step.toward : step.text);
+/** Ligne affichée sous la distance, comme sur les panneaux : la sortie à prendre, puis la rue ou la direction. */
+export function signs(step) {
+  const lead = step.kind === 'roundabout' && step.exit ? `${step.exit}${step.exit === 1 ? 're' : 'e'} sortie` : step.number ? `Sortie ${step.number}` : null;
+  const name = [step.road, step.toward].filter(Boolean).join(' · ');
+  return { lead, name: name || (lead ? '' : step.text) };
+}
 
 const options = ({ tolls = false, highways = false, ferries = false } = {}) => ({
   auto: { use_tolls: tolls ? 0 : 0.5, use_highways: highways ? 0 : 1, use_ferry: ferries ? 0 : 0.5 },

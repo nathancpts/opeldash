@@ -127,41 +127,48 @@ export function outline(name) {
   return { solid: name in SOLID, paths };
 }
 
-// Flèches du guidage, sur une grille de 48. Le second tracé, plus pâle, est la route qu'on ne prend pas.
+// Flèches du guidage, sur une grille de 64 : tige épaisse, tête pleine, comme sur un panneau.
+// `side`, plus pâle, est la route qu'on ne prend pas. `at` : pied de la tête (x, y) et sa direction (0 = haut, 90 = droite).
 const RIGHT = {
-  straight: ['M24 41V9M12.5 19.5 24 8l11.5 11.5'],
-  right: ['M13 41V25a9 9 0 0 1 9-9h14M27 5.5 37.5 16 27 26.5'],
-  'slight-right': ['M16 41V30.5c0-4 1.3-6.7 4-9.5L33.5 8M19.5 7.5H34V22'],
-  'sharp-right': ['M12 41V14.5c0-5 5-7 8.5-3.5L36 27.5M37 13v15.5H21.5'],
-  'exit-right': ['M16 41V31c0-4 1.3-6.7 4-9.5L34 8M20 7.5h14.5V22', 'M16 41V7'],
-  merge: ['M14 41c0-10 10-11 10-20V8M12.5 19 24 7.5 35.5 19', 'M34 41c0-8-6-10.5-8.5-14'],
-  arrive: ['M13 42V7.5h22.5L30 16l5.5 8.5H13'],
+  straight: { d: 'M32 57V25', at: [32, 24, 0] },
+  right: { d: 'M17 57V35a12 12 0 0 1 12-12h9', at: [39, 23, 90] },
+  'slight-right': { d: 'M21 57V42c0-5 1.4-8 4.6-11.4L36.5 19.7', at: [37.2, 19, 45] },
+  'sharp-right': { d: 'M16 57V20c0-7.6 8.6-10.6 13.6-5.2l9.9 11', at: [40.2, 26.5, 137] },
+  'exit-right': { d: 'M20 57V43c0-5 1.4-8 4.6-11.4l12.9-12.9', side: 'M20 57V9', at: [38.2, 18, 45] },
+  merge: { d: 'M22 57c0-13 10-15 10-28V25', side: 'M45 57c0-10-5.5-13.5-9-18', at: [32, 24, 0] },
 };
+/** À gauche en France : on fait demi-tour par la gauche. */
+const UTURN = { d: 'M47 57V26a14 14 0 0 0-28 0v9', at: [19, 36, 180] };
+
+const RAD = Math.PI / 180, short = (v) => +v.toFixed(2);
+
+function head(x, y, deg, long = 16.5, wide = 12.8) {
+  const ux = Math.sin(deg * RAD), uy = -Math.cos(deg * RAD), at = (l, w) => `${short(x + ux * l - uy * w)} ${short(y + uy * l + ux * w)}`;
+  return `M${at(0, wide)}L${at(long, 0)}L${at(0, -wide)}Z`;
+}
 
 export function turnIcon(step, size = 48) {
   let kind = step.kind === 'depart' ? 'straight' : step.kind, flip = false;
   if (kind === 'roundabout') return roundabout(step, size);
   if (kind === 'ferry') return icon('ship', size, 2);
-  if (kind.endsWith('left') || kind === 'uturn') {
-    flip = kind !== 'uturn';
+  if (kind === 'arrive') return svg(size, '<path d="M32 60C27 53 12 41.5 12 25.5a20 20 0 0 1 40 0C52 41.5 37 53 32 60zM32 33.5a8 8 0 1 0 0-16 8 8 0 0 0 0 16z" fill="currentColor" fill-rule="evenodd" stroke="none"/>');
+  if (kind.endsWith('left')) {
+    flip = true;
     kind = kind.replace('left', 'right');
   }
-  const [main, side] = kind === 'uturn' ? ['M35 41V19a11 11 0 0 0-22 0v15M3.5 25 13 34.5 22.5 25'] : RIGHT[kind] ?? RIGHT.straight;
-  return svg(size, `<g${flip ? ' transform="matrix(-1 0 0 1 48 0)"' : ''}>${side ? `<path d="${side}" opacity=".38"/>` : ''}<path d="${main}"/></g>`);
+  const a = kind === 'uturn' ? UTURN : RIGHT[kind] ?? RIGHT.straight;
+  return svg(size, `<g${flip ? ' transform="matrix(-1 0 0 1 64 0)"' : ''}>${a.side ? `<path d="${a.side}" opacity=".3"/>` : ''}`
+    + `<path d="${a.d}"/><path d="${head(...a.at)}" fill="currentColor" stroke-width="3.6"/><path class="pulse" d="${a.d}" pathLength="100"/></g>`);
 }
 
-/** Rond-point : l'arc parcouru s'allume et la flèche part dans la vraie direction de sortie. */
-function roundabout({ turn = 0, exit }, size) {
-  const cx = 24, cy = 24.5, r = 9.6;
-  const at = (deg, d, side = 0) => {
-    const a = ((deg - 90) * Math.PI) / 180;
-    return [cx + Math.cos(a) * d - Math.sin(a) * side, cy + Math.sin(a) * d + Math.cos(a) * side].map((v) => v.toFixed(1)).join(' ');
-  };
+/** Rond-point : l'arc parcouru est plein, et la flèche part dans la vraie direction de sortie. Recentré pour rester grand. */
+function roundabout({ turn = 0 }, size) {
+  const r = 11.4, way = Math.max(-138, Math.min(138, turn)), sweep = 180 - way;
   // On entre par le bas et on tourne dans le sens inverse des aiguilles d'une montre.
-  const way = Math.max(-160, Math.min(160, turn)), sweep = 180 - way;
-  return svg(size, `<circle cx="${cx}" cy="${cy}" r="${r}" opacity=".32"/>`
-    + `<path d="M24 45V${(cy + r).toFixed(1)}A${r} ${r} 0 ${sweep > 180 ? 1 : 0} 0 ${at(way, r)}L${at(way, 19.5)}M${at(way, 14.6, -5.4)}L${at(way, 20.4)}L${at(way, 14.6, 5.4)}"/>`
-    + (exit ? `<text x="${cx}" y="${cy + 4.1}" text-anchor="middle" stroke="none" fill="currentColor">${exit}</text>` : ''), 3.9);
+  const at = (d) => [Math.sin(way * RAD) * d, -Math.cos(way * RAD) * d], [ax, ay] = at(r), [bx, by] = at(r + 8.5), [tx, ty] = at(r + 21.5);
+  const x0 = Math.min(-r - 3.4, tx - 4), x1 = Math.max(r + 3.4, tx + 4), y0 = Math.min(-r - 3.4, ty - 2), y1 = 27, side = Math.max(56, x1 - x0, y1 - y0);
+  const path = `M0 23.5V${r}A${r} ${r} 0 ${sweep > 180 ? 1 : 0} 0 ${short(ax)} ${short(ay)}L${short(bx)} ${short(by)}`;
+  return svg(size, `<circle r="${r}" opacity=".28"/><path d="${path}"/><path d="${head(bx, by, way, 13, 10.8)}" fill="currentColor" stroke-width="3.2"/><path class="pulse" d="${path}" pathLength="100"/>`, 6.6, [(x0 + x1 - side) / 2, (y0 + y1 - side) / 2, side, side].map(short).join(' '));
 }
 
-const svg = (size, body, width = 5.2) => `<svg class="turnicon" ${box(size)} viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const svg = (size, body, width = 7.6, view = '0 0 64 64') => `<svg class="turnicon" ${box(size)} viewBox="${view}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;

@@ -8,7 +8,7 @@ import { clamp, compass } from './geo.js';
 import { icon, turnIcon } from './icons.js';
 import { MusicPanel, artwork, safe } from './music.js';
 import { SLOTS } from './places.js';
-import { caption } from './route.js';
+import { signs } from './route.js';
 import { skyIcon } from './services.js';
 
 const NARROW = 740;
@@ -340,28 +340,26 @@ export class Home {
     if (!nav.active) return;
     const close = `<button class="close" data-do="stop" aria-label="Fermer" style="align-self:center">${icon('x', '2.4rem', 2.8)}</button>`;
     if (nav.phase === 'guiding' && nav.progress) {
-      const { step, next, distance, leg } = nav.progress;
-      html(card, 'guide', () => '<div class="badge"></div><div class="words"><b class="far wide"></b><p class="road"></p></div><i></i><div class="track"><i></i></div><div class="then" hidden></div>');
-      const [badge, words, , track, then] = card.children, id = (s) => s && [s.kind, s.exit, s.turn, s.at].join();
-      html(badge, id(step), () => turnIcon(step, step.kind === 'roundabout' ? '7.6rem' : '6.6rem'));
-      const far = written(distance);
-      html(words.children[0], far, () => split(far));
-      words.children[0].classList.toggle('say', distance < 20);
-      text(words.children[1], caption(step));
-      // La barre se remplit à l'approche, sur les 600 derniers mètres.
-      const reach = Math.min(600, leg);
-      track.firstElementChild.style.transform = `scaleX(${clamp(1 - distance / reach, 0, 1).toFixed(3)})`;
+      const { step, next, distance } = nav.progress;
+      html(card, 'guide', () => '<div class="mark"></div><div class="words"><b class="far wide"></b><p class="road"><span></span><b></b></p></div><div class="then" hidden><span>puis</span><div></div></div>');
+      const [mark, words, then] = card.children, [far, road] = words.children, id = (s) => s && [s.kind, s.exit, s.turn, s.at].join(), sign = signs(step), value = written(distance);
+      html(mark, id(step), () => turnIcon(step, '8.8rem'));
+      html(far, value, () => split(value));
+      far.classList.toggle('say', distance < 20);
+      show(road.children[0], !!sign.lead);
+      text(road.children[0], sign.lead ?? '');
+      text(road.children[1], sign.name);
       card.classList.toggle('now', step.kind !== 'arrive' && distance < Math.max(45, (gps.kmh / 3.6) * 4));
       show(then, !!next);
-      if (next) html(then, id(next), () => `<span>Puis</span>${turnIcon(next, '3.2rem')}<b class="cut">${safe(caption(next))}</b>`);
+      if (next) html(then.children[1], id(next), () => turnIcon(next, '4.2rem'));
       return;
     }
     card.classList.remove('now');
     const name = nav.destination?.name ?? '';
     const view = {
-      computing: () => `<div class="badge">${icon('loader-circle', '5rem', 2.4).replace('class="', 'class="spin ')}</div><div class="words"><b class="far say wide">Calcul…</b><p class="road"></p></div>${close}`,
-      arrived: () => `<div class="badge green">${turnIcon({ kind: 'arrive' }, '6.2rem')}</div><div class="words"><b class="far say wide">Arrivé</b><p class="road"></p></div>${close}`,
-      failed: () => `<div class="badge red">${icon('triangle-alert', '4.8rem', 2.3)}</div><div class="words"><p class="road" style="margin:0;-webkit-line-clamp:4;font-size:1.9rem"></p></div>`
+      computing: () => `<div class="mark">${icon('loader-circle', '6rem', 2.2).replace('class="', 'class="spin ')}</div><div class="words"><b class="far say wide">Calcul…</b><p class="road"></p></div>${close}`,
+      arrived: () => `<div class="mark good">${turnIcon({ kind: 'arrive' }, '7rem')}</div><div class="words"><b class="far say wide">Arrivé</b><p class="road"></p></div>${close}`,
+      failed: () => `<div class="mark bad">${icon('triangle-alert', '6rem', 2.1)}</div><div class="words"><p class="road" style="margin:0;-webkit-line-clamp:4;font-size:1.9rem"></p></div>`
         + `<div style="display:grid;gap:.8rem"><button class="close" data-do="retry" aria-label="Réessayer">${icon('refresh-cw', '2.3rem', 2.6)}</button>${close}</div>`,
     }[nav.phase];
     if (!view) return;
