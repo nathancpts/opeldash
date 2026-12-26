@@ -42,13 +42,11 @@ export function titleOf(h) {
 
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** « A86 · 2 km · +6 min » */
+/** « +6 min · A86 · sur 2 km » : d'abord ce que ça coûte, ou ce qui se passe, puis l'endroit. */
 export function detailOf(h) {
   const known = [titleOf(h), KINDS[h.kind].title, 'Route fermée', 'Trafic ralenti'].map((t) => t.toLowerCase());
   const word = h.words?.find((w) => w && !known.includes(w.toLowerCase()));
-  const parts = [h.road ?? (h.from ? capital(h.from) : null)];
-  if (h.delay >= 60) parts.push('+' + duration(h.delay));
-  else if (word && word.length < 34) parts.push(capital(word));
+  const parts = [h.delay >= 60 ? '+' + duration(h.delay) : word && word.length < 34 ? capital(word) : null, h.road ?? (h.from ? capital(h.from) : null)];
   if (h.length >= 400) parts.push(`sur ${written(h.length)}`);
   return parts.filter(Boolean).slice(0, 3).join(' · ');
 }

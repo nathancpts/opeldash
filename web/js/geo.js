@@ -7,6 +7,15 @@ const RAD = Math.PI / 180;
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
 
+/**
+ * Ressort amorti, qui rejoint sa cible sans à-coup ni rebond. `x` : écart à la cible, `v` : sa vitesse, `k` : raideur.
+ * Rend [x, v] après `dt` secondes. La formule est exacte : elle reste juste quand des images manquent.
+ */
+export function settle(x, v, k, dt) {
+  const c = v + k * x, e = Math.exp(-k * dt);
+  return [(x + c * dt) * e, (v - k * c * dt) * e];
+}
+
 export function distance(a, b) {
   const la1 = a.lat * RAD, la2 = b.lat * RAD;
   const s1 = Math.sin((la2 - la1) / 2), s2 = Math.sin((b.lon - a.lon) * RAD / 2);

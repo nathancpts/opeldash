@@ -81,6 +81,9 @@ export class Home {
     /** Blocs de verre, pour la carte graphique. */
     this.panes = [...root.querySelectorAll('.glass')];
     this.turn = 0;
+    // Message quand une feuille est ouverte : il passe devant elle, avec son propre fond.
+    this.toast = document.body.appendChild(el('<div class="toast" hidden></div>'));
+    new ResizeObserver(() => this.size && this.#rooms()).observe(this.$.card);
     root.addEventListener('click', (e) => {
       const b = e.target.closest('[data-do]');
       if (b) this.do(b.dataset.do, b);
@@ -235,8 +238,10 @@ export class Home {
     if (!this.size) return;
     const { model, $: { note, demo, back, seg, hazards, cards } } = this;
     const rooms = [model.music, model.cards, model.nav.phase, !!model.demo, model.settings.widgets, !!model.nav.progress?.next, !!model.weather.now].join();
-    show(note, !!model.notice);
-    if (model.notice) text(note, model.notice);
+    const front = document.body.classList.contains('sheeted');
+    show(note, !!model.notice && !front);
+    show(this.toast, !!model.notice && front);
+    if (model.notice) for (const n of [note, this.toast]) text(n, model.notice);
     show(demo, !!model.demo);
     this.#clock();
     this.#speed();

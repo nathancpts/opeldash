@@ -19,6 +19,15 @@ const FIRE = /incendie|en feu\b|feux? de (forêt|broussailles|végétation|véhi
 /** « Restrictions de circulation » : zones à accès réglementé, rues réservées. Il y en a des centaines, et ce ne sont pas des dangers. */
 const IDLE = /restriction/i;
 
+/** Numéro de route tel qu'on le connaît en France : « A13 » plutôt que « E5 », même quand il n'est écrit qu'entre parenthèses. */
+export function roadRef(numbers, text = '') {
+  const all = [...(numbers ?? []), ...(text.match(/\(([^)]*)\)/)?.[1].split('/') ?? [])].map((n) => n.replace(/\s+/g, '')).filter((n) => /^[A-Z]{1,2}\d/.test(n));
+  return all.find((n) => /^A\d/.test(n)) ?? all.find((n) => /^N\d/.test(n)) ?? all.find((n) => !/^E\d/.test(n)) ?? all[0] ?? null;
+}
+
+/** « Route de Croissy (D121) » devient « Route de Croissy ». */
+const placeName = (text) => (text ?? '').replace(/\s*\([^)]*\)/g, '').split(' / ')[0].trim();
+
 /** Réponse de TomTom, mise au propre. Un point est toujours { lat, lon }. */
 export function readIncidents(json) {
   const out = [];
@@ -35,9 +44,9 @@ export function readIncidents(json) {
       kind: FIRE.test(words.join(' ')) ? 'fire' : CATEGORY[p.iconCategory] ?? 'danger',
       level: LEVEL[p.magnitudeOfDelay] ?? 0,
       words,
-      road: p.roadNumbers?.[0]?.replace(/\s+/g, '') || null,
-      from: p.from ?? '',
-      to: p.to ?? '',
+      road: roadRef(p.roadNumbers, p.from),
+      from: placeName(p.from),
+      to: placeName(p.to),
       length: p.lengthInMeters ?? 0,
       delay: Math.max(0, p.delayInSeconds ?? 0),
       points,

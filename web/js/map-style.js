@@ -51,6 +51,9 @@ const ROADS = [
   ['motorway', inClass('motorway'), 8.4, 'motorway', 6],
 ];
 
+/** Couches où chercher la route sous la voiture. */
+export const ROAD_LAYERS = ROADS.flatMap(([id]) => ['road-' + id, 'tunnel-' + id]);
+
 /** Couleur des routes. Pendant un guidage, de nuit, elles s'effacent un peu : on ne voit plus que le tracé. */
 export const roadColors = (night, calm) => ROADS.map(([id, , , color]) => {
   const c = night ? NIGHT : DAY;

@@ -10,6 +10,7 @@ import { LyricsService } from './lyrics.js';
 import { CarMotion } from './motion.js';
 import { Navigator } from './navigator.js';
 import { PlaceStore, SLOTS, wazeApp } from './places.js';
+import { RoadMatcher } from './roads.js';
 import { travelTime } from './route.js';
 import { FUELS, FuelService, LimitService, WeatherService } from './services.js';
 import { SpotifyService } from './spotify.js';
@@ -155,7 +156,10 @@ export class Model extends Emitter {
   /** Destination en cours dans Waze, pour y revenir d'un toucher. */
   wazeTrip = null;
   demo = false;
+  /** Rend les routes dessinées autour d'une position. Posé par la carte. */
+  around = () => [];
 
+  #roads = new RoadMatcher();
   #rough = null;
   #saved = 0;
   #moved = Date.now();
@@ -171,6 +175,7 @@ export class Model extends Emitter {
 
   constructor() {
     super();
+    this.car.pace = () => this.gps.pace;
     // La carte s'ouvre là où la voiture était garée, sans attendre le GPS.
     const p = store.get('last');
     if (p) {
@@ -275,6 +280,7 @@ export class Model extends Emitter {
     this.time = Date.now();
     this.#light();
     this.gps.check(this.time);
+    if (this.gps.fix && this.time - this.gps.fix.time > 2500 && this.car.speed > 0 && this.car.along !== null) this.nav.coast(this.car.along, this.car.speed);
     if (this.gps.fix) {
       this.weather.update(this.here);
       this.fuel.update(this.here, this.settings.fuel);
@@ -333,7 +339,13 @@ export class Model extends Emitter {
     nav.speaks = settings.voice;
     nav.update(fix);
     const m = nav.snapped(fix);
-    if (m) this.car.follow(nav.route.line, m.along, fix.speed, fix.time); else this.car.move(fix);
+    if (m) {
+      this.car.follow(nav.route.line, m.along, fix);
+    } else if (nav.phase !== 'guiding' || fix.accuracy <= 50 || this.car.along === null) {
+      // Sans itinéraire, la voiture est posée sur la route où elle roule. Une position trop vague ne la sort pas de son trajet.
+      const r = this.#roads.match(fix, this.around(fix));
+      if (r) this.car.follow(r.line, r.along, fix, false); else this.car.move(fix);
+    }
     if (this.wazeTrip && distance(this.wazeTrip, fix) < 120) this.wazeTrip = null;
   }
 

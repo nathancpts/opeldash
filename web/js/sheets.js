@@ -59,6 +59,7 @@ export class Sheets {
     this.#name = name;
     this.#arg = arg;
     this.#help = false;
+    document.body.classList.add('sheeted');
     const title = {
       destination: 'Où va-t-on ?', address: arg && SLOTS[arg] ? `Adresse : ${SLOTS[arg].title}` : '', fuel: 'Essence', settings: 'Réglages', noWaze: 'Waze ne s’est pas ouvert', hazards: 'Sur ton trajet',
     }[name];
@@ -79,6 +80,7 @@ export class Sheets {
   close() {
     if (!this.#name) return;
     this.#name = null;
+    document.body.classList.remove('sheeted');
     document.activeElement?.blur?.();
     const old = [...this.root.children];
     for (const n of old) n.classList.add('leaving-sheet');

@@ -146,7 +146,7 @@ export class Liquid {
 
   #shapes() {
     const out = [];
-    let id = this.day + ':' + Math.round(this.light / 4);
+    let id = this.day + ':' + Math.round(this.light);
     for (const el of this.source()) {
       const r = el.getBoundingClientRect();
       if (r.width < 4 || r.height < 4 || r.right < -40 || r.left > innerWidth + 40) continue;

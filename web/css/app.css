@@ -117,7 +117,7 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ------------------------------------------------------------ Haut de l'écran */
-#home { position: absolute; inset: 0; padding: var(--top) var(--m) var(--bottom); display: flex; flex-direction: column; pointer-events: none; transition: opacity .5s; }
+#home { isolation: isolate; position: absolute; inset: 0; padding: var(--top) var(--m) var(--bottom); display: flex; flex-direction: column; pointer-events: none; transition: opacity .5s; }
 #home > *, .top > *, .mapbar > * { pointer-events: auto; }
 .top, .mapbar, .notes, .space, .dock { pointer-events: none !important; }
 .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 1.4rem; }
@@ -159,6 +159,8 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .guiding .notes { justify-items: start; }
 .guiding .notes > * { width: 100%; animation-name: from-left; }
 .note { max-width: 62rem; border-radius: 3.2rem; padding: 1.7rem 2.8rem; font-size: 2rem; font-weight: 600; text-align: center; }
+.toast { position: absolute; z-index: 8; left: 50%; top: calc(var(--top) + 1.6rem); transform: translateX(-50%); max-width: 62rem; padding: 1.6rem 2.8rem; border-radius: 3rem; background: rgb(var(--ink)); color: var(--on-ink); font-size: 2rem; font-weight: 600; text-align: center; box-shadow: 0 1.6rem 4.4rem -1rem rgb(0 0 0 / .6); animation: toast .45s var(--spring); }
+@keyframes toast { from { transform: translate(-50%, -5rem) scale(.94); opacity: 0; } }
 .help { max-width: 68rem; border-radius: 3.2rem; padding: 1.7rem 2.4rem; display: flex; align-items: center; gap: 1.8rem; color: var(--soft); font-size: 1.7rem; line-height: 1.35; }
 .help b { display: block; color: rgb(var(--ink)); font-size: 2.1rem; margin-bottom: .2rem; }
 .help > svg { color: var(--alarm); }

@@ -72,6 +72,9 @@ export class LocationService extends Emitter {
   /** Vrai quand l'accéléromètre complète le GPS. */
   get sharp() { return !!this.#filter.forward.axis; }
 
+  /** Vitesse réelle de l'instant, en m/s. */
+  get pace() { return this.#filter.at(Date.now()); }
+
   /** Vitesse de l'instant, à appeler souvent. Prévient quand le nombre affiché change. */
   live(now = Date.now()) {
     if (this.lost) return;

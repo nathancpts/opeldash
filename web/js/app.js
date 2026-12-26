@@ -27,6 +27,8 @@ const follow = (on) => {
 };
 const map = new ReliefMap($('relief'), model.car, new Puck($('pucks')), follow);
 
+model.around = (p) => map.roads(p);
+
 const home = new Home($('home'), model, map);
 const sheets = new Sheets($('sheets'), model, updates);
 
@@ -70,7 +72,6 @@ model.on('refresh', () => {
     map.flat = model.settings.view === '2d';
     // Vue de dessus avec le nord en haut : la route peut aller partout, la voiture reste au centre.
     map.anchor = model.settings.north ? 0.5 : model.cards || document.body.classList.contains('stacked') ? 0.5 : 0.6;
-    if (model.gps.heading !== null) liquid.light = 300 + Math.sin((model.gps.heading * Math.PI) / 180) * 46;
     map.step = model.nav.progress?.step ?? null;
   });
 });
@@ -141,6 +142,7 @@ function frame(ms) {
   model.gps.live();
   model.car.step(performance.now() / 1000);
   map.tick(performance.now() / 1000, dt);
+  liquid.light = 300 + Math.sin((model.car.ahead * Math.PI) / 180) * 46;
   liquid.tick();
   home.frame(dt);
   requestAnimationFrame(frame);

@@ -132,6 +132,14 @@ export class Navigator extends Emitter {
     this.emit('progress', this.progress);
   }
 
+  /** Plus de GPS (tunnel) : l'avance estimée de la voiture fait vivre les consignes. L'arrivée, elle, attend une vraie position. */
+  coast(along, speed) {
+    if (this.phase !== 'guiding' || !this.progress || along <= this.progress.along || this.route.line.length - along < 60) return;
+    this.#apply(along);
+    this.#announce(speed);
+    this.emit('progress', this.progress);
+  }
+
   #nextIndex(along) {
     const { steps } = this.route;
     const i = steps.findIndex((s) => s.at > along + 4 && s.kind !== 'depart');

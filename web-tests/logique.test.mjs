@@ -7,7 +7,7 @@ import { clock, decimal, duration, price, spoken, written, Queue } from '../web/
 import { LocationService } from '../web/js/location.js';
 import { SpeedFilter } from '../web/js/speed.js';
 import { Alerts, KINDS, detailOf, skyAlert, titleOf } from '../web/js/alerts.js';
-import { RouteGrid, TrafficService, aheadOnRoad, areaFor, delayAhead, placeOnRoute, readIncidents } from '../web/js/traffic.js';
+import { RouteGrid, TrafficService, aheadOnRoad, areaFor, delayAhead, placeOnRoute, readIncidents, roadRef } from '../web/js/traffic.js';
 import { FAMOUS, SPOTS } from '../web/js/map-spots.js';
 import { outline } from '../web/js/icons.js';
 import { CarMotion } from '../web/js/motion.js';
@@ -21,6 +21,7 @@ import { bestVoice } from '../web/js/voice.js';
 import { base64url, pickDevice, readPlayer, readPlaylists, readRecent, readSearch } from '../web/js/spotify.js';
 import { lineAt, parseLyrics, simplified } from '../web/js/lyrics.js';
 import { reliefZoom } from '../web/js/map-relief.js';
+import { RoadMatcher } from '../web/js/roads.js';
 import { mapStyle, roadColors } from '../web/js/map-style.js';
 import { share } from '../web/js/draw.js';
 import { SimulatedDrive, demoRoute, speedPlan } from '../web/js/demo.js';
@@ -181,26 +182,98 @@ test('GPS sans mesure de vitesse : déduite du chemin parcouru', () => {
   near(g.kmh, 43, 3);
 });
 
-test('la voiture glisse entre deux positions, sans saut ni retard', () => {
-  const car = new CarMotion(), t = performance.now() / 1000;
-  car.move(fix({ ...PARIS, speed: 10, course: 90 }));
-  car.step(t);
-  car.step(t + 0.5);
-  near(distance(PARIS, car.here), 5, 1.2);
-  near(car.course, 90, 0.1);
-  // Une seconde plus tard, 2 m de côté : l'écart s'absorbe au lieu de sauter.
-  const before = car.here;
-  car.move(fix({ ...offset(car.here, 2, 0), speed: 10, course: 90 }));
-  assert.ok(distance(before, car.here) < 0.5);
-  car.step(t + 9);
-  assert.ok(distance(PARIS, car.here) < 60, 'sans nouvelle position, on n’invente pas la suite');
-  // À l'arrêt, le point reste en place malgré le bruit.
-  const still = new CarMotion();
-  still.move(fix(PARIS));
-  still.step(t);
-  still.move(fix(offset(PARIS, 6, 45)));
-  still.step(t + 0.1);
-  assert.equal(distance(PARIS, still.here), 0);
+/** Rejoue une conduite avec une fausse horloge. `at(t)` rend la position GPS de la seconde t ; `look` est appelée à chaque image. */
+function cruise(seconds, at, look, { car = new CarMotion(), send = (f) => car.move(f) } = {}) {
+  const now = Date.now, t0 = 1.8e12;
+  let t = 0;
+  Date.now = () => t0 + t * 1000;
+  Object.defineProperty(performance, 'now', { configurable: true, value: () => 5000 + t * 1000 });
+  try {
+    for (let i = 0; i <= seconds * 60; i++) {
+      t = i / 60;
+      if (i % 60 === 0) {
+        const f = at(i / 60);
+        if (f) send({ course: null, accuracy: 5, altitude: null, speed: 0, ...f, time: Date.now() });
+      }
+      car.step();
+      look?.(t, car);
+    }
+  } finally {
+    Date.now = now;
+    delete performance.now;
+  }
+  return car;
+}
+
+test('la voiture glisse entre deux positions : sans saut, sans recul, sans retard', () => {
+  let last = null, fastest = 0, slowest = 99;
+  // 10 m/s vers l'est, avec un GPS qui se trompe de 2 à 3 m à chaque fois.
+  const wrong = [2, -3, 1, 3, -2, 0, -3, 2, 3, -1];
+  cruise(30, (t) => ({ ...offset(offset(PARIS, t * 10 + wrong[t % 10], 90), wrong[(t + 4) % 10], 0), speed: 10, course: 90 + wrong[(t + 7) % 10] }), (t, car) => {
+    if (last && t > 6) {
+      const v = distance(last, car.here) * 60;
+      fastest = Math.max(fastest, v);
+      slowest = Math.min(slowest, v);
+      near(distance(PARIS, car.here), t * 10, 4, 'pas de retard');
+      near(car.course, 90, 1.5);
+    }
+    last = car.here;
+  });
+  assert.ok(slowest > 8.2 && fastest < 11.8, `vitesse à l’écran entre ${slowest.toFixed(1)} et ${fastest.toFixed(1)} m/s pour 10 m/s`);
+});
+
+test('la carte ne bouge pas à l’arrêt, ni quand le GPS se contredit, ni sans nouvelle position', () => {
+  const noise = [0, 6, -4, 8, -7, 3];
+  let car = cruise(20, (t) => offset(PARIS, noise[t % 6], t * 70));
+  assert.equal(distance(PARIS, car.here), 0, 'arrêt');
+  // Une vitesse annoncée, mais une position figée.
+  const seen = [];
+  car = cruise(20, () => ({ ...PARIS, speed: 12, course: 130 }), (t, c) => t > 12 && seen.push(c.here));
+  assert.ok(Math.max(...seen.map((p) => distance(p, seen[0]))) < 0.5, 'position figée');
+  car = cruise(20, (t) => (t < 4 ? { ...offset(PARIS, t * 10, 90), speed: 10, course: 90 } : null));
+  assert.ok(distance(PARIS, car.here) < 75, 'on n’invente pas la suite');
+});
+
+test('tunnel : sur un itinéraire, la voiture continue sans GPS et les consignes suivent', () => {
+  const line = new RouteLine([PARIS, offset(PARIS, 3000, 90)]), car = new CarMotion();
+  cruise(40, (t) => (t < 6 ? { ...offset(PARIS, t * 20, 90), speed: 20, course: 90 } : null), null, { car, send: (f) => car.follow(line, distance(PARIS, f), f) });
+  near(car.along, 800, 25);
+  const nav = new Navigator(null, { keep: false });
+  nav.startWith({ name: 'Ici', ...PARIS }, demoRoute());
+  const { step } = nav.progress;
+  nav.coast(step.at - 40, 12);
+  near(nav.progress.distance, 40, 0.1);
+  nav.coast(10, 12);
+  near(nav.progress.distance, 40, 0.1, 'jamais en arrière');
+});
+
+test('voiture posée sur la route : la bonne, dans le bon sens, et sans deviner les virages', () => {
+  const pt = (x, y) => {
+    const p = offset(offset(PARIS, x, 90), y, 0);
+    return [p.lon, p.lat];
+  };
+  const roads = [
+    { points: [pt(-200, 0), pt(0, 0), pt(200, 0)], way: 0 }, // rue est-ouest
+    { points: [pt(0, -200), pt(0, 0), pt(0, 200)], way: 0 }, // rue nord-sud
+    { points: [pt(200, 9), pt(-200, 9)], way: 1 }, // chaussée opposée, à sens unique vers l'ouest
+  ];
+  const m = new RoadMatcher(), at = (x, y, course, speed = 10, time = 0) => ({ lat: pt(x, y)[1], lon: pt(x, y)[0], course, speed, accuracy: 6, time });
+  // Sur la première rue, plus près de la chaussée opposée : le sens unique tranche.
+  let r = m.match(at(-60, 6, 86), roads), p = r.line.position(r.along);
+  near(distance(p, at(-60, 0)), 0, 0.5);
+  near(p.bearing, 90, 0.5);
+  // Le tracé se prolonge tout droit après le carrefour, pas dans la rue de côté.
+  near(distance(r.line.position(r.along + 100 - 45), at(-5, 0)), 0, 1);
+  // Dix mètres plus loin elle a tourné vers le nord : le tracé passe par le carrefour.
+  m.match(at(-8, 2, 80, 6, 5000), roads);
+  r = m.match(at(2, 12, 8, 6, 7000), roads);
+  p = r.line.position(r.along);
+  near(distance(p, at(0, 12)), 0, 0.5);
+  near(distance(r.line.position(r.along - 12), at(0, 0)), 0, 1.2);
+  near(distance(r.line.position(r.along - 30), at(-18, 0)), 0, 1.5);
+  // Loin de toute route : on ne force rien.
+  assert.equal(new RoadMatcher().match(at(60, 90, 90), roads), null);
+  assert.equal(new RoadMatcher().match(at(60, 2, null), roads), null, 'sans direction, on attend');
 });
 
 test('trajet : seul le temps roulé compte', () => {
@@ -476,10 +549,14 @@ test('alertes : une à la fois, deux annonces, puis elle s’en va', () => {
   at(4100);
   assert.equal(a.current, null);
   assert.equal(a.ahead.length, 0);
-  assert.equal(detailOf(hazards[0]), 'A86 · +5 min · sur 900 m');
+  assert.equal(detailOf(hazards[0]), '+5 min · A86 · sur 900 m');
+  assert.equal(roadRef(['E5'], 'A86 (Autoroute de Normandie/A13)'), 'A13');
+  assert.equal(roadRef(['E 19', 'A 1']), 'A1');
+  assert.equal(roadRef([], 'Route de Croissy (D121)'), 'D121');
+  assert.equal(roadRef(undefined, 'rue Hoche'), null);
   assert.deepEqual([titleOf({ kind: 'jam', level: 1, words: ['Trafic ralenti'] }), titleOf({ kind: 'jam', level: 2, words: ['Bouchon'] }), titleOf({ kind: 'closed', words: ['Tunnel fermé'] }), titleOf({ kind: 'closed', words: ['Route fermée'] })],
     ['Ralentissement', 'Bouchon', 'Tunnel fermé', 'Route barrée']);
-  assert.equal(detailOf({ kind: 'closed', words: ['Route fermée', 'Travaux'], road: null, from: 'rue Hoche', delay: 0, length: 80 }), 'Rue Hoche · Travaux');
+  assert.equal(detailOf({ kind: 'closed', words: ['Route fermée', 'Travaux'], road: null, from: 'rue Hoche', delay: 0, length: 80 }), 'Travaux · Rue Hoche');
 });
 
 test('alertes météo : ce qui change la conduite, une fois', () => {
@@ -505,7 +582,7 @@ test('pictogrammes de la carte : tous dessinables', () => {
 });
 
 test('carte : zoom et style valides', () => {
-  assert.ok(reliefZoom(0) > 17 && reliefZoom(130 / 3.6) < 15.5);
+  assert.ok(reliefZoom(0) === 17 && reliefZoom(30 / 3.6) === 17 && reliefZoom(130 / 3.6) < 15.5);
   for (const night of [true, false]) {
     const s = mapStyle(night), ids = s.layers.map((l) => l.id);
     assert.equal(new Set(ids).size, ids.length);

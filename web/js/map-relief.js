@@ -1,17 +1,17 @@
 // Carte de l'appli : elle suit la voiture et tourne dans le sens de la route. En 3D inclinée, ou en 2D vue de dessus.
 import { KINDS, lineColor } from './alerts.js';
-import { clamp, delta, lerp, normalize } from './geo.js';
+import { clamp, delta, lerp, normalize, settle } from './geo.js';
 import { Liquid } from './liquid.js';
-import { flowLayers, mapImages, mapStyle, roadColors } from './map-style.js';
+import { ROAD_LAYERS, flowLayers, mapImages, mapStyle, roadColors } from './map-style.js';
 
 const PITCH = 62;
 /** Partie du tracé redessinée souvent, juste devant la voiture. */
 const NEAR = 2500;
 
-/** On voit plus loin quand on roule plus vite. */
+/** En ville, l'échelle ne change pas. Au-delà, on voit plus loin quand on roule plus vite. */
 export const reliefZoom = (speed) => {
-  const t = clamp((speed * 3.6) / 130, 0, 1);
-  return lerp(17.15, 15.25, t * t * (3 - 2 * t));
+  const t = clamp((speed * 3.6 - 35) / 95, 0, 1);
+  return lerp(17, 15.25, t * t * (3 - 2 * t));
 };
 
 const lineString = (coordinates) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } });
@@ -28,7 +28,7 @@ export class ReliefMap {
   #night = true;
   #anchor = 0.6;
   #size = { w: 0, h: 0 };
-  #view = { zoom: 16.8, bearing: 0, anchor: 0.6, room: 0, pitch: PITCH };
+  #view = { zoom: 16.8, bearing: 0, spin: 0, anchor: 0.6, room: 0, pitch: PITCH };
   #flat = false;
   #room = 0;
   #extra = 0;
@@ -225,6 +225,19 @@ export class ReliefMap {
     })));
   }
 
+  /** Routes dessinées à moins de 45 m d'une position : de quoi poser la voiture sur la bonne. */
+  roads({ lat, lon }) {
+    const { map } = this, { w, h } = this.#size;
+    if (!this.#ready || !this.#active || !map) return [];
+    const y = 45 / 111320, x = y / Math.cos((lat * Math.PI) / 180), p = [[-x, -y], [x, -y], [x, y], [-x, y]].map(([a, b]) => map.project([lon + a, lat + b]));
+    const side = (pick, k, max) => clamp(pick(...p.map((q) => q[k])), 0, max), box = [[side(Math.min, 'x', w), side(Math.min, 'y', h)], [side(Math.max, 'x', w), side(Math.max, 'y', h)]];
+    if (box[1][0] - box[0][0] < 2 || box[1][1] - box[0][1] < 2) return [];
+    return map.queryRenderedFeatures(box, { layers: ROAD_LAYERS }).flatMap(({ geometry: g, properties: r }) => {
+      const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+      return lines.map((points) => ({ points, way: r.oneway ?? 0, minor: ['service', 'track', 'busway'].includes(r.class), tunnel: r.brunnel === 'tunnel' }));
+    });
+  }
+
   /** Vraie : vue de dessus. */
   set flat(v) {
     if (this.#flat === v) return;
@@ -244,11 +257,11 @@ export class ReliefMap {
 
   get #tilt() { return this.#flat ? 0 : PITCH; }
   get #zoom() { return reliefZoom(this.car.speed) - (this.#flat ? 0.25 : 0) + { near: 0.6, normal: 0, far: -0.75 }[this.#taste.zoom]; }
-  get #course() { return this.#taste.north ? 0 : this.car.course; }
+  get #course() { return this.#taste.north ? 0 : this.car.ahead; }
 
   /** Vue voulue, tout de suite. */
   #settle() {
-    this.#view = { zoom: this.#zoom, bearing: this.#course, anchor: this.#anchor, room: this.#room, pitch: this.#tilt };
+    this.#view = { zoom: this.#zoom, bearing: this.#course, spin: 0, anchor: this.#anchor, room: this.#room, pitch: this.#tilt };
   }
 
   set night(v) {
@@ -309,13 +322,21 @@ export class ReliefMap {
     if (!this.following && car.speed > 4 && now - this.#released > 12 && !map.isMoving()) this.follow();
     if (this.following && now >= this.#glide && !this.#zooming) {
       const v = this.#view;
-      v.zoom += (this.#zoom - v.zoom) * (1 - Math.exp(-dt / 1.6));
+      v.zoom += (this.#zoom - v.zoom) * (1 - Math.exp(-dt / 2.4));
       const tilt = this.#tilt;
       if (v.pitch !== tilt) {
         v.pitch = Math.abs(tilt - v.pitch) < 0.1 ? tilt : v.pitch + (tilt - v.pitch) * (1 - Math.exp(-dt / 0.22));
         this.#shape();
       }
-      v.bearing = normalize(v.bearing + delta(v.bearing, this.#course) * (1 - Math.exp(-dt / 0.6)));
+      // La carte tourne comme un ressort amorti : elle démarre et s'arrête en douceur.
+      const goal = this.#course, off = delta(goal, v.bearing);
+      if (Math.abs(off) < 0.03 && Math.abs(v.spin) < 0.05) {
+        v.spin = 0;
+      } else {
+        const [x, spin] = settle(off, v.spin, 3.2, dt);
+        v.spin = clamp(spin, -80, 80);
+        v.bearing = normalize(goal + x);
+      }
       v.anchor += (this.#anchor - v.anchor) * (1 - Math.exp(-dt / 0.25));
       v.room += (this.#room - v.room) * (1 - Math.exp(-dt / 0.25));
       const id = [car.here.lat.toFixed(7), car.here.lon.toFixed(7), v.zoom.toFixed(3), v.bearing.toFixed(2), v.anchor.toFixed(4), v.room.toFixed(1), v.pitch.toFixed(2), this.#extra.toFixed(2)].join();
@@ -373,7 +394,8 @@ export class ReliefMap {
       if (all) for (const id of ['far', 'near', 'turn', 'goal']) set(id, collection());
       return;
     }
-    const at = this.car.along ?? 0;
+    // Hors du tracé (départ, déviation), la partie déjà effacée ne revient pas.
+    const at = this.car.along ?? (all ? 0 : Math.max(0, this.#trimmed));
     if (all) {
       const end = line.points[line.points.length - 1];
       set('goal', { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [end.lon, end.lat] } });
