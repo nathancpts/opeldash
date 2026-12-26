@@ -29,6 +29,9 @@ const show = (node, on) => { if (node.hidden === on) node.hidden = !on; };
 const split = (value) => value.replace(/^([\d,]+) (\D+)$/, '$1<small>$2</small>');
 
 export class Home {
+  /** Hauteur du clavier ouvert, en pixels. */
+  keys = 0;
+
   constructor(root, model, map) {
     this.root = root;
     this.model = model;
@@ -98,8 +101,7 @@ export class Home {
       settings: () => model.emit('sheet', 'settings'),
       search: () => model.emit('sheet', 'destination'),
       fuel: () => model.emit('sheet', 'fuel'),
-      home: () => model.goTo('home'),
-      work: () => model.goTo('work'),
+      place: () => model.goTo(node.dataset.id),
       stop: () => model.stopGuidance(),
       waze: () => model.openWaze(),
       retry: () => model.guide(model.nav.destination),
@@ -159,9 +161,9 @@ export class Home {
   #longPress() {
     let timer = 0;
     this.$.dest.addEventListener('pointerdown', (e) => {
-      const slot = e.target.closest('[data-do="home"],[data-do="work"]')?.dataset.do;
+      const slot = e.target.closest('[data-do="place"]')?.dataset.id;
       clearTimeout(timer);
-      if (slot) timer = setTimeout(() => this.model.emit('ask', slot), 650);
+      if (slot) timer = setTimeout(() => this.model.emit('editPlace', slot), 650);
     });
     for (const n of ['pointerup', 'pointercancel', 'pointermove']) {
       this.$.dest.addEventListener(n, (e) => (n === 'pointermove' && Math.abs(e.movementX) + Math.abs(e.movementY) < 4) || clearTimeout(timer));
@@ -171,7 +173,7 @@ export class Home {
   // -------------------------------------------------------------- Mise en page
 
   layout() {
-    const w = innerWidth, h = innerHeight, b = document.body, narrow = w < NARROW;
+    const { clientWidth: w, clientHeight: h } = this.root.parentElement, b = document.body, narrow = w < NARROW;
     // Tout est en rem : la taille choisie dans les réglages agrandit textes, boutons et blocs ensemble.
     const unit = 10 * (narrow ? Math.min(1, w / 400) : SIZES[this.model.settings.size]);
     document.documentElement.style.fontSize = unit + 'px';
@@ -191,7 +193,8 @@ export class Home {
 
   /** Place du panneau musique, et ce qu'il laisse aux autres blocs. */
   #rooms() {
-    const { model, narrow, width, root } = this, { w, h, top, bottom, m, unit } = this.size, guiding = model.nav.active;
+    // Clavier ouvert : ce qui est à côté se range au-dessus.
+    const { model, narrow, width, root, keys } = this, { w, h, top, m, unit } = this.size, bottom = Math.max(this.size.bottom, keys ? keys + 1.4 * unit : 0), guiding = model.nav.active;
     document.body.classList.toggle('has-cards', model.cards);
     document.body.classList.toggle('has-music', model.music);
     this.map.free = w;
@@ -212,7 +215,7 @@ export class Home {
     // En largeur, la musique prend toute la colonne de droite et le reste se serre à gauche. En hauteur, elle se pose au-dessus du bas.
     const pane = model.music && !document.body.classList.contains('stacked');
     document.body.classList.toggle('pane', pane);
-    const room = model.music ? 43 * unit + gap : 0, tall = pane ? h - top - bottom : h - top - bottom - dock - 2 * gap;
+    const room = model.music ? 43 * unit + gap : 0, tall = pane ? h - top - bottom : h - top - (keys ? bottom : bottom + dock + 2 * gap);
     // La consigne de guidage passe avant la musique : le panneau s'arrête dessous s'il n'y a pas la place à côté.
     const crowded = guiding && width - room < 46 * unit, high = pane ? tall : Math.min(72 * unit, crowded ? tall - 21 * unit : tall);
     root.style.setProperty('--music', high + 'px');
@@ -393,12 +396,14 @@ export class Home {
       text(dest.querySelector('b'), model.wazeTrip.name);
       return;
     }
-    html(dest, 'full', () => `<button class="go" data-do="search">${icon('search', '2.8rem', 2.6)}Où va-t-on ?</button><div class="quick">`
-      + Object.entries(SLOTS).map(([k, s]) => `<button data-do="${k}"><b>${s.title}</b><span></span></button>`).join('')
+    // Maison, Travail, tes autres adresses, puis l'essence : la rangée défile du doigt.
+    const mine = [...Object.entries(SLOTS).map(([id, s]) => places.find(id) ?? { id, label: s.title, none: true }), ...places.saved.slice(0, 8)];
+    html(dest, 'full' + mine.map((p) => p.id + p.label).join('|'), () => `<button class="go" data-do="search">${icon('search', '2.8rem', 2.6)}Où va-t-on ?</button><div class="quick">`
+      + mine.map((p) => `<button data-do="place" data-id="${p.id}"><b class="cut">${safe(p.label)}</b><span></span></button>`).join('')
       + '<button data-do="fuel"><b>Essence</b><span></span></button></div>');
     const labels = dest.querySelectorAll('.quick span');
-    Object.keys(SLOTS).forEach((k, i) => text(labels[i], !places[k] ? 'Ajouter' : eta[k] ? duration(eta[k]) : 'Y aller'));
-    text(labels[2], fuel.cheapest ? price(fuel.cheapest.price) : 'Prix');
+    mine.forEach((p, i) => text(labels[i], p.none ? 'Ajouter' : eta.times[p.id] ? duration(eta.times[p.id]) : 'Y aller'));
+    text(labels[mine.length], fuel.cheapest ? price(fuel.cheapest.price) : 'Prix');
   }
 
   /** Le trajet en une ligne : la voiture avance, les perturbations sont à leur place, en rouge ou en orange. */
@@ -419,9 +424,10 @@ export class Home {
       return;
     }
     const t = spotify.track;
-    html(tunes, 'full', () => `<div class="player"><button data-do="music" aria-label="Ouvrir la musique et les paroles"><div class="art"></div></button><div class="info">`
+    html(tunes, 'full', () => `<div class="aura"></div><div class="player"><button data-do="music" aria-label="Ouvrir la musique et les paroles"><div class="art"></div></button><div class="info">`
       + '<button data-do="music"><div class="title cut"></div><div class="artist cut"></div></button><div class="bar"><i></i></div>'
       + `<div class="transport"><button data-do="previous" aria-label="Titre précédent">${icon('previous', '2.7rem')}</button><button class="main" data-do="play" aria-label="Lecture"></button><button data-do="next" aria-label="Titre suivant">${icon('next', '2.7rem')}</button></div></div></div>`);
+    tunes.classList.toggle('playing', spotify.playing);
     text(tunes.querySelector('.title'), t?.title ?? 'Rien en lecture');
     this.song();
     html(tunes.querySelector('.main'), String(spotify.playing), () => icon(spotify.playing ? 'pause' : 'play', '2.6rem'));
@@ -433,11 +439,12 @@ export class Home {
   song() {
     const { spotify } = this.model, box = this.$.tunes.querySelector('.player');
     if (box) {
-      const t = spotify.track, line = this.panel.sung();
+      const t = spotify.track, line = this.panel.sung(), away = spotify.elsewhere ? `Joue sur ${spotify.device.name}` : '';
       box.querySelector('.bar i').style.transform = `scaleX(${t?.duration ? spotify.position() / t.duration : 0})`;
       const a = box.querySelector('.artist');
-      text(a, line || (t?.artist ?? 'Touche pour choisir'));
+      text(a, away || line || (t?.artist ?? 'Touche pour choisir'));
       a.classList.toggle('sung', !!line);
+      a.classList.toggle('away1', !!away);
     }
     this.panel.song();
   }

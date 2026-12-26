@@ -1,4 +1,4 @@
-// Destinations : Maison, Travail, récents, recherche d'adresses et de lieux, ouverture de Waze.
+// Destinations : tes adresses à toi, autant que tu veux et chacune avec son nom, les récentes, la recherche, l'ouverture de Waze.
 import { Emitter, query, request, store } from './base.js';
 import { distance } from './geo.js';
 
@@ -7,23 +7,96 @@ export const SLOTS = {
   work: { title: 'Travail', icon: 'briefcase' },
 };
 
+/** Dessins proposés pour une adresse, avec leur couleur et les noms qui les font choisir tout seuls. */
+export const MARKS = {
+  star: { color: 'c-yellow', words: null },
+  house: { color: 'c-blue', words: /maison|appart|chez moi|domicile/ },
+  briefcase: { color: 'c-amber', words: /travail|bureau|boulot|taf|entreprise|agence|depot|entrepot|studio/ },
+  heart: { color: 'c-red', words: /maman|papa|parent|famille|mamie|papi|grand|copine|copain|cheri|amour|frere|soeur|cousin|tante|oncle/ },
+  users: { color: 'c-violet', words: /^chez |ami|pote|copains|voisin/ },
+  'graduation-cap': { color: 'c-teal', words: /ecole|fac|univ|lycee|college|campus|cours|inseec|formation/ },
+  dumbbell: { color: 'c-red', words: /sport|salle|gym|foot|fitness|piscine|tennis|stade|padel|basic/ },
+  stethoscope: { color: 'c-green', words: /medecin|docteur|dentiste|hopital|clinique|pharma|kine|veto|opticien/ },
+  'shopping-cart': { color: 'c-green', words: /course|carrefour|leclerc|auchan|lidl|super|marche|magasin|centre commercial|ikea/ },
+  utensils: { color: 'c-amber', words: /resto|restaurant|brasserie|pizz|burger|cafe|bar\b|boulang/ },
+  'square-parking': { color: 'c-blue', words: /parking|garage|place de/ },
+  wrench: { color: 'c-grey', words: /garagiste|controle technique|carross|pneu|opel/ },
+  'tree-palm': { color: 'c-teal', words: /vacance|plage|camping|mer\b|montagne|gite|hotel/ },
+  plane: { color: 'c-violet', words: /aeroport|orly|roissy|cdg|beauvais/ },
+  'train-front': { color: 'c-blue', words: /gare|station|metro|rer\b/ },
+};
+
+/** Texte sans accents ni majuscules, pour comparer. */
+export const plain = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+export const markFor = (label) => {
+  const t = plain(label);
+  return Object.keys(MARKS).find((k) => MARKS[k].words?.test(t)) ?? 'star';
+};
+
 const same = (a, b) => !!a && !!b && a.name === b.name && distance(a, b) < 40;
 
-/** Un lieu : { name, detail, lat, lon }. */
+/** Un lieu : { name, detail, lat, lon }. Une adresse enregistrée a en plus { id, label, mark }. */
 export class PlaceStore extends Emitter {
   home = store.get('home');
   work = store.get('work');
   recents = store.get('recents', []);
+  saved = store.get('saved', []);
 
-  save(slot, place) {
-    this[slot] = place;
-    if (place) store.set(slot, place); else store.remove(slot);
+  /** Toutes tes adresses, dans l'ordre : Maison, Travail, puis les autres. */
+  get all() {
+    return [...Object.entries(SLOTS).flatMap(([id, s]) => (this[id] ? [{ ...this[id], id, label: this[id].label ?? s.title, mark: this[id].mark ?? s.icon }] : [])), ...this.saved];
+  }
+
+  find(id) { return this.all.find((p) => p.id === id) ?? null; }
+
+  /** L'adresse enregistrée à cet endroit, s'il y en a une. */
+  at(place) { return this.all.find((p) => same(p, place) || distance(p, place) < 12) ?? null; }
+
+  /** Adresses dont le nom ou la rue commence par ce qui est tapé, celles du nom d'abord. */
+  match(text) {
+    const words = plain(text).split(' ').filter(Boolean);
+    if (!words.length) return [];
+    const hit = (t) => words.every((w) => plain(t).split(' ').some((x) => x.startsWith(w)));
+    const { all } = this, byName = all.filter((p) => hit(p.label));
+    return [...byName, ...all.filter((p) => !byName.includes(p) && hit(`${p.label} ${p.name} ${p.detail}`))];
+  }
+
+  /** Enregistre ou modifie. `id` : « home », « work », une adresse existante, ou rien pour une nouvelle. Rend l'identifiant. */
+  keep(place, { id = null, label, mark } = {}) {
+    const { name, detail = '', lat, lon } = place, clean = { name, detail, lat, lon };
+    if (id in SLOTS) {
+      const slot = SLOTS[id], title = label?.trim();
+      this[id] = { ...clean, ...(title && title !== slot.title ? { label: title } : {}), ...(mark && mark !== slot.icon ? { mark } : {}) };
+      store.set(id, this[id]);
+    } else {
+      const title = label?.trim() || name, old = this.saved.find((p) => p.id === id);
+      const next = { ...clean, id: old?.id ?? 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), label: title, mark: mark ?? markFor(title) };
+      this.saved = old ? this.saved.map((p) => (p === old ? next : p)) : [...this.saved, next];
+      store.set('saved', this.saved);
+      id = next.id;
+    }
+    this.recents = this.recents.filter((p) => distance(p, clean) > 12);
+    store.set('recents', this.recents);
+    this.emit('change');
+    return id;
+  }
+
+  drop(id) {
+    if (id in SLOTS) {
+      this[id] = null;
+      store.remove(id);
+    } else {
+      this.saved = this.saved.filter((p) => p.id !== id);
+      store.set('saved', this.saved);
+    }
     this.emit('change');
   }
 
   remember(place) {
-    if (same(place, this.home) || same(place, this.work)) return;
-    this.recents = [place, ...this.recents.filter((p) => distance(p, place) > 40)].slice(0, 8);
+    if (this.at(place)) return;
+    const { name, detail = '', lat, lon } = place;
+    this.recents = [{ name, detail, lat, lon }, ...this.recents.filter((p) => distance(p, place) > 40)].slice(0, 12);
     store.set('recents', this.recents);
     this.emit('change');
   }
@@ -54,7 +127,10 @@ export function readPhoton(j) {
     if (!name) return [];
     const town = [p.postcode, p.city !== name ? p.city : null].filter(Boolean).join(' ');
     const detail = [p.name ? street : null, town || p.county || p.state, p.countrycode && p.countrycode !== 'FR' ? p.country : null];
-    return [{ name, detail: detail.filter(Boolean).join(', '), lat: c[1], lon: c[0], icon: ICONS[p.osm_value] ?? 'map-pin' }];
+    return [{
+      name, detail: detail.filter(Boolean).join(', '), lat: c[1], lon: c[0], icon: ICONS[p.osm_value] ?? 'map-pin',
+      ...(p.name && p.osm_id ? { osm: `${{ N: 'node', W: 'way', R: 'relation' }[p.osm_type] ?? 'node'}/${p.osm_id}`, kind: p.osm_value } : {}),
+    }];
   });
 }
 
@@ -73,8 +149,6 @@ export function readBan(j) {
     }];
   });
 }
-
-const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
 /** Une adresse avec un numéro passe par la Base adresse nationale d'abord ; un nom de lieu, par OpenStreetMap. */
 export function mergeResults(text, addresses, spots) {

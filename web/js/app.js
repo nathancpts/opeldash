@@ -3,9 +3,11 @@ import { store } from './base.js';
 import { playBoot } from './boot.js';
 import { startDemo } from './demo.js';
 import { Home } from './home.js';
+import { Keyboard } from './keyboard.js';
 import { ReliefMap } from './map-relief.js';
 import { Model } from './model.js';
 import { Puck } from './puck.js';
+import { ScreenGuard } from './screen.js';
 import { Sheets } from './sheets.js';
 import { Updates } from './update.js';
 import { showInstall, showWelcome } from './welcome.js';
@@ -31,6 +33,19 @@ model.around = (p) => map.roads(p);
 
 const home = new Home($('home'), model, map);
 const sheets = new Sheets($('sheets'), model, updates);
+
+// Clavier de l'appli : seulement au doigt. Avec un vrai clavier ou une souris, il ne servirait à rien.
+const finger = matchMedia('(pointer: coarse)');
+const keys = new Keyboard($('app'), {
+  use: () => finger.matches && model.settings.keys === 'dash',
+  changed(height) {
+    home.keys = height;
+    if (home.size) home.layout();
+    if (height) requestAnimationFrame(() => keys.field?.scrollIntoView({ block: 'nearest' }));
+  },
+});
+const guard = new ScreenGuard($('app'), { standalone, changed: () => home.size && home.layout() });
+setInterval(() => guard.check(), 1000);
 
 // Verre liquide : dessiné avec la carte. Sans carte (fenêtre étroite) ou si la puce ne suit pas, la feuille de style prend le relais.
 const { liquid } = map;
@@ -154,8 +169,9 @@ addEventListener('resize', () => {
   cancelAnimationFrame(resizing);
   resizing = requestAnimationFrame(() => {
     // Le clavier rétrécit la page sans changer l'écran : rien à redessiner.
-    if (document.activeElement?.tagName === 'INPUT' && innerWidth === home.size?.w) return;
+    if (document.activeElement?.tagName === 'INPUT' && !keys.shown && innerWidth === home.size?.w) return;
     home.layout();
+    keys.fit();
     glass();
   });
 });
@@ -176,7 +192,7 @@ async function start() {
     const updated = Date.now() - store.get('updated', 0) < 20000, recent = Date.now() - store.get('left', 0) < 600000;
     store.remove('updated');
     const landing = () => {
-      const { innerWidth: w, innerHeight: h } = window;
+      const { w, h } = home.size;
       return home.narrow ? { x: w / 2, y: h * 0.2 } : map.landing;
     };
     if (!store.get('welcomed')) {
@@ -197,5 +213,5 @@ async function start() {
   if (params.has('demo')) model.emit('startDemo');
 }
 
-if (params.has('banc')) Object.assign(globalThis, { od: { model, home, sheets, map, updates } });
+if (params.has('banc')) Object.assign(globalThis, { od: { model, home, sheets, map, updates, keys, guard } });
 start();

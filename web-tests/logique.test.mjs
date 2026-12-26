@@ -18,7 +18,7 @@ import { mergeResults, readBan, readPhoton, wazeApp, wazeWeb } from '../web/js/p
 import { article, readRoute, roadName, sentence, signs } from '../web/js/route.js';
 import { Navigator } from '../web/js/navigator.js';
 import { bestVoice } from '../web/js/voice.js';
-import { base64url, pickDevice, readPlayer, readPlaylists, readRecent, readSearch } from '../web/js/spotify.js';
+import { base64url, pickDevice, readAlbums, readPlayer, readPlaylists, readQueue, readRecent, readSearch } from '../web/js/spotify.js';
 import { lineAt, parseLyrics, simplified } from '../web/js/lyrics.js';
 import { reliefZoom } from '../web/js/map-relief.js';
 import { RoadMatcher } from '../web/js/roads.js';
@@ -452,9 +452,14 @@ test('Spotify : lecture des réponses', async () => {
   assert.equal(readPlaylists({ items: [null, { uri: 'u', name: 'P', owner: { display_name: 'N' }, images: null }] })[0].subtitle, 'N');
   assert.deepEqual(readSearch({ tracks: { items: [track] }, artists: { items: [{ uri: 'a', name: 'Artiste' }] } }).map((i) => i.kind), ['artist', 'track']);
   const devices = [{ id: '1', type: 'Smartphone', name: 'iPhone', is_active: true }, { id: '2', type: 'Tablet', name: 'iPad de Nathan' }];
-  assert.equal(pickDevice({ devices }), '2');
-  assert.equal(pickDevice({ devices: devices.slice(0, 1) }), '1');
+  // Toujours l'iPad, jamais la télé, même si c'est elle qui joue.
+  assert.equal(pickDevice({ devices })?.id, '2');
+  assert.equal(pickDevice({ devices: [{ id: 'tv', type: 'TV', name: 'Télé du salon', is_active: true }, { id: 'tel', type: 'Smartphone', name: 'iPhone' }] }), null);
+  assert.equal(pickDevice({ devices: [{ id: 'a', type: 'Tablet', name: 'iPad Air' }, { id: 'b', type: 'Tablet', name: 'Vieil iPad' }] }, 'b').id, 'b');
   assert.equal(pickDevice({}), null);
+  assert.deepEqual(readQueue({ queue: [track, null] }).map((i) => i.uri), [track.uri]);
+  const album = readAlbums({ items: [{ album: { uri: 'spotify:album:1', name: 'A', artists: [{ name: 'X' }], release_date: '2024-05-01', images: [] } }] });
+  assert.deepEqual([album[0].kind, album[0].subtitle], ['album', 'X · 2024']);
   // Exemple officiel du RFC 7636.
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'));
   assert.equal(base64url(hash), 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');

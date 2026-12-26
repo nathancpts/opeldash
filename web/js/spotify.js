@@ -8,7 +8,7 @@ import { clamp } from './geo.js';
 const AUTH = 'https://accounts.spotify.com/';
 const API = 'https://api.spotify.com/v1';
 const SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing '
-  + 'playlist-read-private playlist-read-collaborative user-library-read user-read-recently-played';
+  + 'playlist-read-private playlist-read-collaborative user-library-read user-library-modify user-read-recently-played user-top-read';
 
 export const redirectUri = () => new URL('spotify.html', globalThis.location?.href ?? 'https://exemple.fr/').href.split(/[?#]/)[0];
 
@@ -39,6 +39,7 @@ async function token(fields) {
     access: r.access_token,
     refresh: r.refresh_token ?? keep.refresh,
     until: Date.now() + ((r.expires_in ?? 3600) - 60) * 1000,
+    scope: r.scope ?? keep.scope ?? '',
   });
 }
 
@@ -58,7 +59,7 @@ const rows = (page) => (page?.items ?? []).filter((x) => x && typeof x === 'obje
 const artists = (d) => (d?.artists ?? []).map((a) => a?.name).filter(Boolean).join(', ');
 
 /** Image d'environ 300 points (Spotify les range de la plus grande à la plus petite). */
-const image = (list) => ([...(list ?? [])].reverse().find((i) => (i.width ?? 0) >= 250) ?? list?.[0])?.url ?? null;
+export const image = (list) => ([...(list ?? [])].reverse().find((i) => (i.width ?? 0) >= 250) ?? list?.[0])?.url ?? null;
 
 export function readTrack(d) {
   if (!d?.name || !d.uri) return null;
@@ -75,11 +76,13 @@ export function readTrack(d) {
 
 const trackItem = (d, context) => {
   const t = readTrack(d);
-  return t && { kind: 'track', uri: t.uri, title: t.title, subtitle: t.artist, art: t.art, context: context ?? d.album?.uri ?? null };
+  return t && { kind: 'track', uri: t.uri, title: t.title, subtitle: t.artist, art: t.art, seconds: t.duration, context: context ?? d.album?.uri ?? null };
 };
 
 export const readPlayer = (j) => ({
   track: readTrack(j?.item), playing: !!j?.is_playing, position: (j?.progress_ms ?? 0) / 1000,
+  shuffle: !!j?.shuffle_state, repeat: j?.repeat_state ?? 'off', context: j?.context?.uri ?? null,
+  device: j?.device ? { id: j.device.id ?? null, name: j.device.name ?? '', type: (j.device.type ?? '').toLowerCase() } : null,
 });
 
 export function readRecent(j) {
@@ -94,39 +97,57 @@ export function readRecent(j) {
 
 export const readSaved = (j, context) => rows(j).map((r) => trackItem(r.track ?? r.item, context)).filter(Boolean);
 
-export const readPlaylists = (j) => rows(j).filter((p) => p.uri && p.name).map((p) => ({
-  kind: 'playlist', uri: p.uri, title: p.name, subtitle: p.owner?.display_name ?? 'Playlist', art: image(p.images),
-}));
+const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
+export const readPlaylists = (j) => rows(j).filter((p) => p.uri && p.name).map((p) => {
+  const n = (p.items ?? p.tracks)?.total;
+  return { kind: 'playlist', uri: p.uri, title: p.name, subtitle: [p.owner?.display_name, n ? plural(n, 'titre') : null].filter(Boolean).join(' · ') || 'Playlist', art: image(p.images) };
+});
+
+const albumItem = (d) => d?.uri && d.name && { kind: 'album', uri: d.uri, title: d.name, subtitle: [artists(d), d.release_date?.slice(0, 4)].filter(Boolean).join(' · '), art: image(d.images) };
+export const readAlbums = (j) => rows(j).map((r) => albumItem(r.album ?? r)).filter(Boolean);
+
+/** File d'attente : ce qui va passer ensuite. */
+export const readQueue = (j) => (j?.queue ?? []).map((d) => trackItem(d, null)).filter(Boolean);
 
 export function readSearch(j) {
   const plain = (d, kind, subtitle) => (d.uri && d.name ? [{ kind, uri: d.uri, title: d.name, subtitle, art: image(d.images) }] : []);
   return [
     ...rows(j?.artists).slice(0, 2).flatMap((d) => plain(d, 'artist', 'Artiste')),
     ...rows(j?.tracks).map((d) => trackItem(d)).filter(Boolean),
-    ...rows(j?.albums).slice(0, 4).flatMap((d) => plain(d, 'album', 'Album · ' + artists(d))),
+    ...rows(j?.albums).slice(0, 4).map(albumItem).filter(Boolean),
     ...rows(j?.playlists).slice(0, 4).flatMap((d) => plain(d, 'playlist', 'Playlist')),
   ];
 }
 
-/** L'iPad d'abord, sinon l'appareil qui joue déjà, sinon le premier. */
-export function pickDevice(j) {
-  const list = (j?.devices ?? []).filter((d) => d.id && !d.is_restricted);
-  const mine = list.find((d) => d.type?.toLowerCase() === 'tablet' || /ipad/i.test(d.name ?? ''));
-  return (mine ?? list.find((d) => d.is_active) ?? list[0])?.id ?? null;
+/** Cet iPad, et rien d'autre : la musique ne part jamais sur la télé ni sur une enceinte de la maison. */
+const isTablet = (d) => d?.type?.toLowerCase() === 'tablet' || /ipad/i.test(d?.name ?? '');
+export function pickDevice(j, saved = null) {
+  const list = (j?.devices ?? []).filter((d) => d.id && !d.is_restricted && isTablet(d));
+  return list.find((d) => d.id === saved) ?? list.find((d) => d.is_active) ?? list[0] ?? null;
 }
 
-export const SHELVES = { playlists: 'Playlists', liked: 'Titres likés', recent: 'Récents' };
+const idOf = (uri) => uri.split(':').pop();
+
+export const SHELVES = { playlists: 'Playlists', albums: 'Albums', recent: 'Récents' };
 
 export class SpotifyService extends Emitter {
   user = store.get('spotify.user');
   track = null;
   playing = false;
+  shuffle = false;
+  repeat = 'off';
+  /** Appareil qui joue en ce moment : { id, name, type }. */
+  device = null;
+  context = null;
+  /** Titres qui suivent. */
+  queue = [];
 
   #anchor = { at: 0, seconds: 0 };
   #next = 0;
   #polling = false;
   #pending = null;
   #refreshing = null;
+  #queueTurn = 0;
 
   /** unset : pas encore de clé ; signedOut ; connected. */
   get link() {
@@ -139,6 +160,9 @@ export class SpotifyService extends Emitter {
     store.set('spotify.client', v.trim());
     this.emit('link');
   }
+
+  /** Vrai quand la musique sort ailleurs que sur cet iPad (télé, enceinte, téléphone). */
+  get elsewhere() { return !this.demo && !!this.device && !isTablet(this.device); }
 
   /** Position dans le titre, en secondes. */
   position(now = Date.now()) {
@@ -236,7 +260,7 @@ export class SpotifyService extends Emitter {
     let s;
     try {
       const j = await this.#call('GET', '/me/player');
-      s = j ? readPlayer(j) : { track: this.track, playing: false, position: this.position() };
+      s = j ? readPlayer(j) : { ...this.#now(), playing: false };
     } catch {
       // Tunnel ou réseau absent : on garde le dernier titre affiché.
       if (this.#next <= Date.now()) this.#next = Date.now() + 20000;
@@ -245,13 +269,24 @@ export class SpotifyService extends Emitter {
     this.#set(s, (asked + Date.now()) / 2);
   }
 
+  #now() {
+    const { track, playing, shuffle, repeat, device, context } = this;
+    return { track, playing, shuffle, repeat, device, context, position: this.position() };
+  }
+
   #set(s, at = Date.now()) {
-    const changed = s.track?.uri !== this.track?.uri, switched = s.playing !== this.playing;
+    const id = () => [this.playing, this.shuffle, this.repeat, this.device?.id, this.context].join();
+    const changed = s.track?.uri !== this.track?.uri, before = id();
     this.track = s.track;
     this.playing = s.playing;
+    this.shuffle = s.shuffle ?? this.shuffle;
+    this.repeat = s.repeat ?? this.repeat;
+    this.device = s.device ?? this.device;
+    this.context = s.context === undefined ? this.context : s.context;
     this.#anchor = { at, seconds: s.position };
     if (changed) this.emit('track');
-    if (changed || switched) this.emit('state');
+    if (changed || before !== id()) this.emit('state');
+    if (changed && this.queueOpen) this.loadQueue();
   }
 
   // -------------------------------------------------------------- Commandes
@@ -262,9 +297,45 @@ export class SpotifyService extends Emitter {
       this.open();
       return;
     }
-    const playing = !this.playing;
-    this.#set({ track: this.track, playing, position: this.position() });
-    this.#command('PUT', playing ? '/me/player/play' : '/me/player/pause');
+    if (!this.playing && !this.demo) {
+      this.bring();
+      return;
+    }
+    this.#set({ ...this.#now(), playing: !this.playing });
+    this.#command('PUT', '/me/player/pause');
+  }
+
+  /** Reprend la lecture, sur cet iPad. Si elle était ailleurs, elle revient ici. */
+  async bring() {
+    if (this.demo) return;
+    const mine = await this.#mine();
+    if (mine === undefined) return;
+    if (!mine) {
+      this.#wake({ kind: 'resume' });
+      return;
+    }
+    const here = this.device?.id === mine.id;
+    this.#set({ ...this.#now(), playing: true, device: { id: mine.id, name: mine.name, type: 'tablet' } });
+    if (here) await this.#command('PUT', '/me/player/play?device_id=' + mine.id);
+    else await this.#command('PUT', '/me/player', { device_ids: [mine.id], play: true });
+  }
+
+  /** L'iPad dans la liste des appareils Spotify : null s'il dort, undefined si Spotify ne répond pas. */
+  async #mine() {
+    try {
+      const d = pickDevice(await this.#call('GET', '/me/player/devices'), store.get('spotify.device'));
+      if (d) store.set('spotify.device', d.id);
+      return d;
+    } catch (e) {
+      if (e.status !== 401) this.say('Spotify ne répond pas');
+      return undefined;
+    }
+  }
+
+  /** L'appli Spotify de l'iPad est fermée : on l'ouvre, et la lecture part au retour. */
+  #wake(item, options) {
+    this.#pending = { item, options };
+    this.emit('asleep', item);
   }
 
   next() { this.#command('POST', '/me/player/next'); }
@@ -279,45 +350,104 @@ export class SpotifyService extends Emitter {
     this.#command('PUT', '/me/player/seek?position_ms=' + Math.round(seconds * 1000));
   }
 
-  async #command(method, path) {
+  setShuffle(on) {
+    this.shuffle = on;
+    this.emit('state');
+    this.#command('PUT', '/me/player/shuffle?state=' + on).then(() => this.queueOpen && setTimeout(() => this.loadQueue(), 900));
+  }
+
+  /** Répétition : rien, toute la liste, puis ce titre. */
+  nextRepeat() {
+    this.repeat = { off: 'context', context: 'track', track: 'off' }[this.repeat] ?? 'off';
+    this.emit('state');
+    this.#command('PUT', '/me/player/repeat?state=' + this.repeat);
+  }
+
+  /** Met un titre juste à la suite, sans couper celui qui joue. */
+  async enqueue(item) {
+    if (this.demo) {
+      this.queue = [item, ...this.queue];
+      this.emit('queue');
+      this.say(`« ${item.title} » passe ensuite`);
+      return;
+    }
+    if (!this.track) {
+      this.play(item);
+      return;
+    }
+    try {
+      await this.#call('POST', '/me/player/queue?' + query({ uri: item.uri, ...(this.device?.id ? { device_id: this.device.id } : {}) }));
+      this.say(`« ${item.title} » passe ensuite`);
+      if (this.queueOpen) setTimeout(() => this.loadQueue(), 700);
+    } catch (e) {
+      this.say(e.status === 404 ? 'Lance d’abord un titre' : 'Impossible de l’ajouter pour l’instant');
+    }
+  }
+
+  async loadQueue() {
+    if (this.demo) return;
+    const turn = ++this.#queueTurn;
+    try {
+      const list = readQueue(await this.#call('GET', '/me/player/queue'));
+      if (turn !== this.#queueTurn) return;
+      this.queue = list;
+    } catch { /* on garde la liste affichée */ }
+    this.emit('queue');
+  }
+
+  async #command(method, path, body) {
     if (this.demo) return;
     try {
-      await this.#call(method, path);
+      await this.#call(method, path, body);
       this.#next = Date.now() + 700;
     } catch (e) {
       this.#next = Math.max(this.#next, Date.now() + 700);
-      if (e.status === 404) this.say('Lance un titre dans Spotify une première fois, puis reviens');
+      if (e.status === 404) this.bring();
       else if (e.status === 403) this.say('Spotify Premium est nécessaire pour les commandes');
       else if (e.status !== 401) this.say('Spotify ne répond pas');
     }
   }
 
-  /** Lance un titre ou une playlist sur l'iPad. Si Spotify dort, on l'ouvre et la lecture part au retour. */
-  async play(item, canOpen = true) {
+  /**
+   * Lance un titre, un album ou une playlist sur cet iPad, dans l'ordre. `list` : les titres affichés, pour enchaîner dessus quand
+   * Spotify ne connaît pas la liste. `shuffle` : lecture aléatoire voulue.
+   */
+  async play(item, { list = null, shuffle = false, canOpen = true } = {}) {
+    if (this.demo) {
+      if (item.kind === 'track') this.#set({ ...this.#now(), track: { uri: item.uri, title: item.title, artist: item.subtitle, album: '', art: item.art, duration: item.seconds || 200 }, playing: true, position: 0 });
+      return;
+    }
+    const mine = await this.#mine();
+    if (mine === undefined) return;
+    if (!mine) {
+      if (canOpen) this.#wake(item, { list, shuffle });
+      else this.say('Spotify n’est pas prêt. Lance un titre dans Spotify, puis reviens.');
+      return;
+    }
+    if (item.kind === 'resume') {
+      this.bring();
+      return;
+    }
+    const path = '/me/player/play?device_id=' + mine.id, at = Math.max(0, list?.findIndex((i) => i.uri === item.uri) ?? 0);
+    const after = { uris: (list ?? [item]).slice(at, at + 100).map((i) => i.uri) };
+    const context = item.kind === 'liked' ? `spotify:user:${this.user?.id ?? ''}:collection` : item.kind === 'track' ? item.context : item.uri;
+    const body = !context || (item.kind === 'track' && !context.match(/:(album|playlist|collection)/)) ? after
+      : { context_uri: context, ...(item.kind === 'track' ? { offset: { uri: item.uri } } : shuffle || item.kind === 'artist' ? {} : { offset: { position: 0 } }) };
+    if (item.kind === 'track') this.#set({ ...this.#now(), track: { uri: item.uri, title: item.title, artist: item.subtitle, album: '', art: item.art, duration: item.seconds || 0 }, playing: true, position: 0, device: { id: mine.id, name: mine.name, type: 'tablet' } });
     try {
-      const device = pickDevice(await this.#call('GET', '/me/player/devices'));
-      if (!device) {
-        if (!canOpen) {
-          this.say('Spotify n’est pas prêt. Lance un titre dans Spotify, puis reviens.');
-          return;
-        }
-        this.#pending = item;
-        this.emit('asleep', item);
-        return;
-      }
-      const path = '/me/player/play?device_id=' + device;
-      const liked = item.kind === 'liked';
-      const body = liked ? { context_uri: `spotify:user:${this.user?.id ?? ''}:collection` }
-        : item.kind !== 'track' ? { context_uri: item.uri }
-          : item.context ? { context_uri: item.context, offset: { uri: item.uri } } : { uris: [item.uri] };
+      if (shuffle && this.device?.id === mine.id) await this.#call('PUT', `/me/player/shuffle?state=true&device_id=${mine.id}`).catch(() => {});
       try {
         await this.#call('PUT', path, body);
       } catch (e) {
-        if (e.status !== 400 || item.kind !== 'track' || !item.context) throw e;
-        await this.#call('PUT', path, { uris: [item.uri] });
+        if (![400, 403, 404].includes(e.status) || item.kind !== 'track' || !body.context_uri) throw e;
+        await this.#call('PUT', path, after);
       }
+      // Ton choix d'abord, puis la suite dans l'ordre de l'album : Spotify garde sinon le mode aléatoire de la dernière fois.
+      this.shuffle = shuffle;
+      await this.#call('PUT', `/me/player/shuffle?state=${shuffle}&device_id=${mine.id}`).catch(() => {});
       this.#next = Date.now() + 900;
     } catch (e) {
+      this.#next = Date.now() + 900;
       this.say(e.status === 403 ? 'Spotify Premium est nécessaire pour choisir un titre ici' : 'Lecture impossible, vérifie la connexion');
     }
   }
@@ -327,9 +457,9 @@ export class SpotifyService extends Emitter {
   /** De retour dans l'appli : la lecture demandée peut partir. */
   returned() {
     this.#next = 0;
-    const item = this.#pending;
+    const wanted = this.#pending;
     this.#pending = null;
-    if (item) this.play(item, false);
+    if (wanted) this.play(wanted.item, { ...wanted.options, canOpen: false });
   }
 
   // -------------------------------------------------------------- Bibliothèque
@@ -337,11 +467,68 @@ export class SpotifyService extends Emitter {
   async shelf(name) {
     if (this.demo) return this.demo.items;
     if (name === 'recent') return readRecent(await this.#call('GET', '/me/player/recently-played?limit=40'));
-    if (name === 'liked') {
-      return readSaved(await this.#call('GET', '/me/tracks?limit=50'), this.user?.id ? `spotify:user:${this.user.id}:collection` : null);
-    }
+    if (name === 'albums') return readAlbums(await this.#call('GET', '/me/albums?limit=50'));
     const lists = readPlaylists(await this.#call('GET', '/me/playlists?limit=50'));
     return [{ kind: 'liked', uri: 'liked', title: 'Titres likés', subtitle: 'Ta bibliothèque', art: null }, ...lists];
+  }
+
+  /**
+   * Contenu d'un album, d'une playlist, d'un artiste ou des titres likés : { tracks, albums, more }.
+   * `tracks` vaut null quand Spotify ne donne pas la liste ; `more()` va chercher la suite.
+   */
+  async contents(item) {
+    if (this.demo) return { tracks: this.demo.items.filter((i) => i.kind === 'track'), albums: [], more: null };
+    const pages = (path, read, first = null) => {
+      const state = { tracks: [], albums: [], more: null };
+      const take = (j) => {
+        state.tracks.push(...read(j));
+        const at = (j.offset ?? 0) + (j.items?.length ?? 0);
+        state.more = j.next || at < (j.total ?? 0) ? async () => take(await this.#call('GET', `${path}?limit=50&offset=${at}`)) : null;
+        return state;
+      };
+      return first ? take(first) : this.#call('GET', path + '?limit=50').then(take);
+    };
+    const id = idOf(item.uri);
+    if (item.kind === 'liked') return pages('/me/tracks', (j) => readSaved(j, this.user?.id ? `spotify:user:${this.user.id}:collection` : null));
+    if (item.kind === 'album') {
+      const album = await this.#call('GET', '/albums/' + id);
+      return pages(`/albums/${id}/tracks`, (j) => rows(j).map((d) => trackItem({ ...d, album: { name: album.name, uri: album.uri, images: album.images } }, album.uri)).filter(Boolean), album.tracks);
+    }
+    if (item.kind === 'playlist') {
+      try {
+        return await pages(`/playlists/${id}/items`, (j) => readSaved(j, item.uri));
+      } catch (e) {
+        if (![403, 404].includes(e.status)) throw e;
+        // Playlists créées par Spotify : l'API ne donne pas leurs titres, mais on peut les lancer.
+        return { tracks: null, albums: [], more: null };
+      }
+    }
+    const [songs, albums] = await Promise.all([
+      this.#call('GET', '/search?' + query({ q: `artist:"${item.title}"`, type: 'track', limit: 10 })).catch(() => null),
+      this.#call('GET', `/artists/${id}/albums?` + query({ include_groups: 'album,single', limit: 10 })).catch(() => null),
+    ]);
+    return { tracks: rows(songs?.tracks).map((d) => trackItem(d)).filter(Boolean), albums: readAlbums(albums), more: null };
+  }
+
+  /** Le titre en cours est-il dans tes titres likés ? null : on ne sait pas. */
+  async isLiked(uri) {
+    if (this.demo) return false;
+    try { return !!(await this.#call('GET', '/me/library/contains?' + query({ uris: uri })))?.[0]; } catch { return null; }
+  }
+
+  async like(uri, on) {
+    if (this.demo) return true;
+    if (!/user-library-modify/.test(store.get('spotify.token')?.scope ?? '')) {
+      this.say('Pour liker d’ici, reconnecte Spotify : Réglages › Appli');
+      return false;
+    }
+    try {
+      await this.#call(on ? 'PUT' : 'DELETE', '/me/library?' + query({ uris: uri }));
+      return true;
+    } catch {
+      this.say('Spotify ne répond pas');
+      return false;
+    }
   }
 
   async search(text) {

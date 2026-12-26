@@ -386,6 +386,7 @@ export class DataCards {
       if (card.action) box.addEventListener('click', () => act(card.action));
       const parts = {};
       for (const p of box.querySelectorAll('[data-a],[data-b],[data-c],[data-d]')) parts[Object.keys(p.dataset)[0]] = p;
+      box.hidden = true;
       root.append(box);
       this.#cards.push({ ...card, name, box, parts, canvas: box.querySelector('canvas'), shown: {} });
     }
@@ -401,10 +402,12 @@ export class DataCards {
   }
 
   update(model) {
-    for (const k of this.#cards) {
+    const open = this.#cards.filter((k) => {
       const on = this.#wanted.includes(k.name) && (!k.show || k.show(model));
       if (k.box.hidden === on) k.box.hidden = !on;
-      if (!on) continue;
+      return on;
+    });
+    for (const k of open) {
       for (const [key, value] of Object.entries(k.text(model))) {
         const id = String(value);
         if (k.shown[key] === id) continue;

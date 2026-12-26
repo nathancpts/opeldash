@@ -146,6 +146,8 @@ export class Liquid {
 
   #shapes() {
     const out = [];
+    // Tout se mesure depuis le coin de la carte : si l'iPad décale la page, le verre reste sous ses textes.
+    const o = this.#map.getCanvas().getBoundingClientRect();
     let id = this.day + ':' + Math.round(this.light);
     for (const el of this.source()) {
       const r = el.getBoundingClientRect();
@@ -160,7 +162,7 @@ export class Liquid {
       const k = el.offsetWidth ? r.width / el.offsetWidth : 1, alpha = moving ? parseFloat(getComputedStyle(el).opacity) : 1;
       // Un rayon plus grand que le bloc : le navigateur le réduit, on fait pareil.
       const cap = Math.min(1, el.offsetWidth / Math.max(1, 2 * round.tx), el.offsetHeight / Math.max(1, round.ty + round.b));
-      out.push([r.left, r.top, r.width, r.height, round.tx * cap * k, round.ty * cap * k, round.b * cap * k, alpha]);
+      out.push([r.left - o.left, r.top - o.top, r.width, r.height, round.tx * cap * k, round.ty * cap * k, round.b * cap * k, alpha]);
       id += '|' + out[out.length - 1].map((v) => v.toFixed(1)).join();
     }
     return { list: out, id };

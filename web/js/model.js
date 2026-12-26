@@ -9,7 +9,8 @@ import { LocationService } from './location.js';
 import { LyricsService } from './lyrics.js';
 import { CarMotion } from './motion.js';
 import { Navigator } from './navigator.js';
-import { PlaceStore, SLOTS, wazeApp } from './places.js';
+import { PlaceDetails } from './details.js';
+import { PlaceStore, wazeApp } from './places.js';
 import { RoadMatcher } from './roads.js';
 import { travelTime } from './route.js';
 import { FUELS, FuelService, LimitService, WeatherService } from './services.js';
@@ -62,6 +63,7 @@ const SETTINGS = {
   gauge: ['arc', Object.keys(GAUGES)],
   liquid: YES,
   dim: ['off', ['off', 'soft', 'deep']],
+  keys: ['dash', ['dash', 'ipad']],
   boot: ['full', ['full', 'short']],
   widgets: [['trip', 'rain', 'fuel'], (v) => Array.isArray(v) && v.length <= MAX_WIDGETS && v.every((n) => n in CARDS)],
   driver: ['', (v) => typeof v === 'string'],
@@ -94,28 +96,24 @@ const RATES = { slow: 0.88, normal: 1, fast: 1.14 };
 /** Dépassement, avec une petite marge pour que l'alerte ne clignote pas quand on roule pile à la limite. */
 export const isOver = (kmh, limit, was) => limit !== null && kmh > limit + (was ? 0 : 1);
 
-/** Temps de trajet vers Maison et Travail, affichés sous les boutons (sans les bouchons). */
+/** Temps de trajet vers tes premières adresses, affichés sous les boutons (sans les bouchons). */
 class Eta extends Emitter {
-  home = null;
-  work = null;
+  /** Secondes par adresse : { home: 840, … }. */
+  times = {};
   #last = {};
   #busy = false;
 
   async update(from, places, avoid) {
     if (this.#busy) return;
-    for (const slot of Object.keys(SLOTS)) {
-      const to = places[slot], l = this.#last[slot];
-      if (!to) {
-        this[slot] = null;
-        continue;
-      }
-      if (l && l.to === to) {
+    for (const to of places.all.slice(0, 6)) {
+      const { id } = to, l = this.#last[id], spot = `${to.lat},${to.lon}`;
+      if (l && l.spot === spot) {
         const age = Date.now() - l.time;
         if (age < 90000 || (age < 600000 && distance(l.from, from) < 2500)) continue;
       }
-      this.#last[slot] = { from: { lat: from.lat, lon: from.lon }, to, time: Date.now() };
+      this.#last[id] = { from: { lat: from.lat, lon: from.lon }, spot, time: Date.now() };
       this.#busy = true;
-      this[slot] = await travelTime(from, to, avoid).catch(() => this[slot]);
+      this.times[id] = await travelTime(from, to, avoid).catch(() => this.times[id]);
       this.#busy = false;
       this.emit('change');
       return;
@@ -133,6 +131,7 @@ export class Model extends Emitter {
   limits = new LimitService();
   fuel = new FuelService();
   places = new PlaceStore();
+  details = new PlaceDetails();
   eta = new Eta();
   voice = new Voice();
   nav = new Navigator(this.voice);
@@ -455,9 +454,9 @@ export class Model extends Emitter {
     this.emit('recenter');
   }
 
-  goTo(slot) {
-    const p = this.places[slot];
-    if (p) this.go(p); else this.emit('ask', slot);
+  goTo(id) {
+    const p = this.places.find(id);
+    if (p) this.go({ ...p, name: p.name }); else this.emit('ask', id);
   }
 
   /** Ouvre l'appli Waze ; si l'iPad ne l'ouvre pas, on propose une autre porte. */

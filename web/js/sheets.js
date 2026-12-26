@@ -1,14 +1,17 @@
 // Feuilles par-dessus la carte : destination, essence, réglages.
 import { KINDS, detailOf, titleOf } from './alerts.js';
-import { decimal, written } from './base.js';
+import { decimal, duration, written } from './base.js';
 import { CARDS } from './cards.js';
 import { GAUGES, drawGauge, rgba } from './draw.js';
 import { distance } from './geo.js';
 import { icon } from './icons.js';
+import { CLEAR, quiet } from './keyboard.js';
 import { ROUTE_TONES } from './map-style.js';
 import { MAX_WIDGETS } from './model.js';
 import { safe } from './music.js';
-import { SLOTS, searchPlaces, wazeWeb } from './places.js';
+import { DEMO_KEY, FREE, googlePage } from './details.js';
+import { MARKS, SLOTS, markFor, searchPlaces, wazeWeb } from './places.js';
+import { travelTime } from './route.js';
 import { FUELS, byPrice } from './services.js';
 import { VERSION } from './version.js';
 
@@ -19,6 +22,9 @@ function age(time) {
   const h = Math.floor((Date.now() - time) / 3600000);
   return h < 1 ? 'à l’instant' : h < 24 ? `il y a ${h} h` : `il y a ${Math.floor(h / 24)} j`;
 }
+
+/** Numéros de rubriques et boutons ronds au bout d'une ligne. */
+const small = (attrs, name, label) => `<button class="edit" ${attrs} aria-label="${label}">${icon(name, '2.3rem', 2.2)}</button>`;
 
 const line = ({ dot, color, title, detail = '', far = '', edit = '', attrs = '' }) => `<div class="line" role="button" ${attrs}>
   <span class="dot ${color}">${icon(dot, '2.6rem', 2.3)}</span><div class="txt"><b class="cut">${safe(title)}</b>${detail ? `<span class="cut">${safe(detail)}</span>` : ''}</div>
@@ -33,7 +39,10 @@ export class Sheets {
     this.root = root;
     this.model = model;
     this.updates = updates;
-    model.on('sheet', (n) => this.open(n)).on('ask', (slot) => this.open('address', slot)).on('close', () => this.close());
+    model.on('sheet', (n) => this.open(n)).on('ask', (slot) => this.open('address', { id: slot })).on('place', (p) => this.open('place', p)).on('editPlace', (id) => {
+      const p = model.places.find(id);
+      if (p) this.open('keep', { id, place: p, label: p.label, mark: p.mark, chosen: true }); else this.open('address', { id });
+    }).on('close', () => this.close());
     model.on('noWaze', (place) => this.open('noWaze', place)).on('light', () => this.#fill());
     model.fuel.on('change', () => this.#name === 'fuel' && this.#fill());
     model.places.on('change', () => ['destination', 'settings'].includes(this.#name) && this.#fill());
@@ -48,31 +57,51 @@ export class Sheets {
     root.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       e.target.blur();
-      if (e.target.type === 'search' && this.#search.results[0]) this.#choose(this.#search.results[0]);
+      if (e.target.name === 'label') this.#keep();
+      else if (e.target.type === 'search') {
+        const mine = this.model.places.match(this.#search.text)[0];
+        if (mine && this.#name === 'destination') this.model.go(mine);
+        else if (this.#search.results[0]) this.#choose(this.#search.results[0]);
+      }
     });
   }
 
   get opened() { return this.#name; }
 
-  open(name, arg = null) {
-    const again = !!this.#name;
+  /** `back` : revient à la recherche telle qu'elle était. */
+  open(name, arg = null, { back = false } = {}) {
+    const again = !!this.#name, from = this.#name;
     this.#name = name;
     this.#arg = arg;
     this.#help = false;
     document.body.classList.add('sheeted');
     const title = {
-      destination: 'Où va-t-on ?', address: arg && SLOTS[arg] ? `Adresse : ${SLOTS[arg].title}` : '', fuel: 'Essence', settings: 'Réglages', noWaze: 'Waze ne s’est pas ouvert', hazards: 'Sur ton trajet',
+      destination: 'Où va-t-on ?', address: arg?.id in SLOTS ? `Adresse : ${SLOTS[arg.id].title}` : arg?.id ? 'Changer l’adresse' : 'Ajouter une adresse',
+      keep: arg?.id ? 'Modifier l’adresse' : 'Enregistrer cette adresse', place: arg?.label ?? arg?.name, fuel: 'Essence', settings: 'Réglages',
+      noWaze: 'Waze ne s’est pas ouvert', hazards: 'Sur ton trajet',
     }[name];
     const search = name === 'destination' || name === 'address';
     if (name === 'settings' && arg) this.#room = arg;
-    if (search) this.#search = { text: '', results: [], state: 'idle', turn: this.#search.turn + 1, timer: 0 };
-    this.root.innerHTML = `<div class="scrim" data-close></div><section class="sheet glass ${name}" role="dialog" aria-label="${title}">
-      <header><h2>${title}</h2><button class="close" data-close aria-label="Fermer" style="align-self:center">${icon('x', '2.3rem', 2.9)}</button></header>
-      ${search ? `<label class="field">${icon('search', '2.8rem', 2.6)}<input type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Adresse, ville ou lieu"></label>` : ''}
-      ${name === 'destination' ? '<div class="via"></div>' : ''}${name === 'fuel' ? '<div class="via"></div>' : ''}${name === 'settings' ? '<div class="halves"><nav class="rooms"></nav><div class="body"></div></div>' : '<div class="body"></div>'}</section>`;
-    if (again) for (const n of this.root.children) n.style.animation = 'none';
-    // Le clavier de l'iPad ne s'ouvre que dans le même geste que le toucher.
-    if (search) this.root.querySelector('input').focus({ preventScroll: true });
+    if (search && !back) this.#search = { text: '', results: [], state: 'idle', turn: this.#search.turn + 1, timer: 0 };
+    if (name === 'place') this.#look(arg, from);
+    const canReturn = name === 'place' && this.#from, field = search ? `<label class="field">${icon('search', '2.8rem', 2.6)}<input type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Chercher un lieu" value="${safe(this.#search.text)}">${CLEAR}</label>`
+      : name === 'keep' ? `<label class="field">${icon('tag', '2.6rem', 2.3)}<input type="text" name="label" data-case="words" enterkeyhint="done" maxlength="28" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Son nom : Maman, Salle de sport…" value="${safe(arg.label ?? '')}">${CLEAR}</label>` : '';
+    this.root.innerHTML = `<div class="scrim" data-close></div><section class="sheet glass ${name}" role="dialog" aria-label="${safe(title)}">
+      <header>${canReturn ? `<button class="return" data-return aria-label="Retour">${icon('chevron-left', '3rem', 2.6)}</button>` : ''}<h2>${safe(title)}</h2><button class="close" data-close aria-label="Fermer" style="align-self:center">${icon('x', '2.3rem', 2.9)}</button></header>
+      ${field}
+      ${name === 'destination' || name === 'fuel' ? '<div class="via"></div>' : ''}${name === 'settings' ? '<div class="halves"><nav class="rooms"></nav><div class="body"></div></div>' : '<div class="body"></div>'}</section>`;
+    if (again) {
+      // D'une feuille à l'autre : le fond reste, seul le contenu glisse.
+      this.root.firstElementChild.style.animation = 'none';
+      this.root.lastElementChild.classList.add(back ? 'from-back' : 'from-next');
+    }
+    // Le clavier s'ouvre dans le même geste que le toucher.
+    if (field && !back) {
+      const input = this.root.querySelector('input');
+      quiet(input);
+      input.focus({ preventScroll: true });
+      input.setSelectionRange?.(input.value.length, input.value.length);
+    }
     if (name === 'fuel') this.model.fuel.update(this.model.here, this.model.settings.fuel);
     this.#fill();
   }
@@ -91,12 +120,13 @@ export class Sheets {
     const body = this.root.querySelector('.body');
     if (!body || !this.#name) return;
     // On ne retire pas le champ que tu es en train de remplir.
-    if (this.#name === 'settings' && ['driver', 'tomtom'].includes(document.activeElement?.name)) return;
-    const top = body.scrollTop, typed = body.querySelector('input[name="tomtom"]')?.value;
-    ({ destination: () => this.#places(body), address: () => this.#places(body), fuel: () => this.#fuel(body), settings: () => this.#settings(body), hazards: () => this.#hazards(body), noWaze: () => this.#noWaze(body) })[this.#name]();
+    if (this.#name === 'settings' && ['driver', 'tomtom', 'google'].includes(document.activeElement?.name)) return;
+    const top = body.scrollTop, secret = 'input[type="password"]', typed = body.querySelector(secret)?.value;
+    ({ destination: () => this.#places(body), address: () => this.#places(body), fuel: () => this.#fuel(body), settings: () => this.#settings(body), hazards: () => this.#hazards(body), noWaze: () => this.#noWaze(body), place: () => this.#place(body), keep: () => this.#naming(body) })[this.#name]();
     body.scrollTop = top;
-    const field = body.querySelector('input[name="tomtom"]');
+    const field = body.querySelector(secret);
     if (typed && field) field.value = typed;
+    for (const i of body.querySelectorAll('input')) quiet(i);
   }
 
   // -------------------------------------------------------------- Destination
@@ -108,21 +138,35 @@ export class Sheets {
       via.innerHTML = `<div class="tabs"><button data-set="guidance:opel" class="${settings.guidance === 'opel' ? 'on' : ''}">Guidage Opel Dash</button><button data-set="guidance:waze" class="${settings.guidance === 'waze' ? 'on' : ''}">Guidage Waze</button></div>
         <small>${settings.guidance === 'waze' ? 'Waze s’ouvre en plein écran.' : 'Sur cet écran, avec la voix.'}</small>`;
     }
-    if (text.trim().length >= 3) {
-      body.innerHTML = results.length
-        ? `<div class="group">${results.map((r, i) => line({ dot: r.icon ?? 'map-pin', color: 'c-red', title: r.name, detail: r.detail, far: written(distance(here, r)), attrs: `data-result="${i}"` })).join('')}</div>`
-        : `<div class="empty">${state === 'busy' ? 'Recherche…' : state === 'failed' ? 'Recherche impossible sans connexion' : 'Aucun résultat'}</div>`;
+    const mine = (p) => line({
+      dot: p.mark, color: MARKS[p.mark]?.color ?? 'c-yellow', title: p.label, detail: [p.label === p.name ? '' : p.name, p.detail].filter(Boolean).join(', '), far: written(distance(here, p)),
+      attrs: `data-mine="${p.id}"`, edit: small(`data-edit="${p.id}"`, 'pencil', 'Modifier'),
+    });
+    const typedText = text.trim();
+    if (typedText) {
+      const own = places.match(typedText), long = typedText.length >= 3;
+      const found = long ? results.map((r, i) => line({ dot: r.icon ?? 'map-pin', color: 'c-red', title: r.name, detail: r.detail, far: written(distance(here, r)), attrs: `data-result="${i}"`, edit: going ? small(`data-star="${i}"`, 'bookmark-plus', 'Enregistrer') : '' })) : [];
+      body.innerHTML = (own.length ? `<h3>Mes adresses</h3><div class="group">${own.map(mine).join('')}</div>` : '')
+        + (found.length ? `${own.length ? '<h3>Autres lieux</h3>' : ''}<div class="group">${found.join('')}</div>`
+          : own.length && !long ? '' : `<div class="empty">${state === 'busy' ? 'Recherche…' : state === 'failed' ? 'Recherche impossible sans connexion' : long ? 'Aucun résultat' : 'Continue d’écrire…'}</div>`);
       return;
     }
-    const saved = going ? Object.entries(SLOTS).map(([k, s]) => line({
-      dot: s.icon, color: k === 'home' ? 'c-blue' : 'c-amber', title: s.title, detail: places[k] ? places[k].name + (places[k].detail ? ', ' + places[k].detail : '') : 'Ajouter l’adresse',
-      attrs: `data-slot="${k}"`, edit: places[k] ? `<button class="edit" data-edit="${k}" aria-label="Modifier">${icon('pencil', '2.3rem')}</button>` : '',
-    })).join('') + line({ dot: 'fuel', color: 'c-green', title: 'Essence', detail: 'Prix en direct autour de toi', attrs: 'data-open="fuel"' }) : '';
-    body.innerHTML = (saved ? `<div class="group">${saved}</div>` : '') + (places.recents.length
-      ? `<h3>Récents</h3><div class="group">${places.recents.map((p, i) => line({ dot: 'clock', color: 'c-violet', title: p.name, detail: p.detail, far: written(distance(here, p)), attrs: `data-recent="${i}"`, edit: `<button class="edit" data-forget="${i}" aria-label="Retirer">${icon('x', '2.1rem', 2.6)}</button>` })).join('')}</div>` : '');
+    const add = line({ dot: 'map-pin-plus', color: 'c-grey', title: 'Ajouter une adresse', detail: 'Autant que tu veux, avec le nom de ton choix', attrs: 'data-new' });
+    const empty = Object.entries(SLOTS).filter(([k]) => !places[k]).map(([k, v]) => line({ dot: v.icon, color: MARKS[v.icon].color, title: v.title, detail: 'Ajouter l’adresse', attrs: `data-slot="${k}"` })).join('');
+    body.innerHTML = (going ? `<div class="group">${places.all.map(mine).join('')}${empty}${add}${line({ dot: 'fuel', color: 'c-green', title: 'Essence', detail: 'Prix en direct autour de toi', attrs: 'data-open="fuel"' })}</div>` : '')
+      + (places.recents.length
+        ? `<h3>Récents</h3><div class="group">${places.recents.map((p, i) => line({ dot: 'clock', color: 'c-violet', title: p.name, detail: p.detail, far: written(distance(here, p)), attrs: `data-recent="${i}"`, edit: going ? small(`data-pin="${i}"`, 'bookmark-plus', 'Enregistrer') + small(`data-forget="${i}"`, 'x', 'Retirer') : '' })).join('')}</div>` : '');
   }
 
   #input(e) {
+    if (e.target.name === 'label') {
+      this.#arg.label = e.target.value;
+      if (!this.#arg.chosen) {
+        this.#arg.mark = markFor(e.target.value);
+        this.#fill();
+      }
+      return;
+    }
     if (e.target.type !== 'search') return;
     const s = this.#search;
     s.text = e.target.value;
@@ -146,15 +190,77 @@ export class Sheets {
     }, 300);
   }
 
+  /** Résultat touché : la fiche du lieu, ou l'adresse qu'on était en train de choisir. */
   #choose(p) {
-    const place = { name: p.name, detail: p.detail ?? '', lat: p.lat, lon: p.lon }, slot = this.#name === 'address' ? this.#arg : null;
-    if (!slot) {
-      this.model.go(place);
+    if (this.#name !== 'address') {
+      this.open('place', p);
       return;
     }
-    this.close();
-    this.model.places.save(slot, place);
-    this.model.say(`${SLOTS[slot].title} : ${place.name}`);
+    const { id = null } = this.#arg ?? {}, { places } = this.model, old = id ? places.find(id) : null;
+    if (id && (old || id in SLOTS)) {
+      places.keep(p, { id, label: old?.label, mark: old?.mark });
+      this.close();
+      this.model.say(`${old?.label ?? SLOTS[id].title} : ${p.name}`);
+      return;
+    }
+    this.open('keep', { place: p, label: '', mark: 'star' });
+  }
+
+  // -------------------------------------------------------------- Nom d'une adresse
+
+  #naming(body) {
+    const { place, id, mark = 'star' } = this.#arg;
+    body.innerHTML = `<div class="marks">${Object.entries(MARKS).map(([k, m]) => `<button data-mark="${k}" class="dot ${m.color} ${k === mark ? 'on' : ''}" aria-label="${k}">${icon(k, '2.8rem', 2.2)}</button>`).join('')}</div>
+      <div class="group">${line({ dot: 'map-pin', color: 'c-red', title: place.name, detail: place.detail, attrs: '', edit: id ? small(`data-move="${id}"`, 'pencil', 'Changer d’adresse') : '' })}</div>
+      <div class="acts">${id ? `<button class="main-button danger" data-drop="${id}">Supprimer</button>` : '<button class="main-button" data-close>Annuler</button>'}<button class="main-button ink" data-keep>Enregistrer</button></div>`;
+  }
+
+  #keep() {
+    const { place, id = null, label, mark } = this.#arg, title = label?.trim();
+    this.model.places.keep(place, { id, label: title, mark });
+    this.model.say(`${title || place.name} : enregistré`);
+    this.open('destination');
+  }
+
+  // -------------------------------------------------------------- Fiche d'un lieu
+
+  /** undefined : recherche en cours ; null : rien de plus à dire. */
+  #details = undefined;
+  #eta = null;
+  #from = null;
+
+  async #look(place, from) {
+    if (from === 'destination') this.#from = 'destination'; else if (from !== 'place') this.#from = null;
+    this.#details = undefined;
+    this.#eta = null;
+    const still = () => this.#name === 'place' && this.#arg === place;
+    travelTime(this.model.here, place, this.model.avoid).then((t) => {
+      this.#eta = t;
+      if (still()) this.#fill();
+    }, () => {});
+    const found = await this.model.details.find(place).catch(() => null);
+    if (!still()) return;
+    this.#details = found;
+    this.#fill();
+  }
+
+  #place(body) {
+    const p = this.#arg, d = this.#details, { places, here, details } = this.model, mine = places.at(p);
+    const today = (new Date().getDay() + 6) % 7, star = (n) => `<span class="stars" style="--full:${(n / 5) * 100}%"></span>`;
+    const facts = [d?.rating ? `<b class="note1">${decimal(d.rating, 1)}</b>${star(d.rating)}<span>(${d.votes.toLocaleString('fr-FR')} avis)</span>` : '', d?.type ? `<span>${safe(d.type)}</span>` : '', d?.price ? `<span>${d.price}</span>` : ''].filter(Boolean);
+    const tel = d?.phone?.replace(/[^\d+]/g, ''), site = /^https?:/.test(d?.site ?? '') ? d.site : '';
+    const photos = (d?.photos ?? []).map((x) => ({ src: x.url ?? details.photo(x), by: x.by }));
+    body.innerHTML = `${d === undefined ? '<div class="photos wait"><i></i></div>' : photos.length ? `<div class="photos">${photos.map((x) => `<figure><img src="${safe(x.src)}" alt="" loading="lazy" draggable="false">${x.by ? `<figcaption>${safe(x.by)}</figcaption>` : ''}</figure>`).join('')}</div>` : ''}
+      ${facts.length ? `<div class="facts">${facts.join('<i>·</i>')}</div>` : ''}
+      <div class="spot"><span class="cut">${safe([mine && mine.label !== p.name ? p.name : '', d?.address || p.detail].filter(Boolean).join(', '))}</span>${d?.now ? `<b class="${d.now.open ? 'green' : 'red'}">${safe(d.now.text)}</b>` : ''}</div>
+      <div class="goes"><button class="main-button go-blue" data-go>${icon('navigation', '2.4rem', 2.4)}Y aller<span>${[this.#eta ? duration(this.#eta) : '', written(distance(here, p))].filter(Boolean).join(' · ')}</span></button>
+        <button class="big" ${mine ? `data-edit="${mine.id}"` : 'data-save'} aria-label="${mine ? 'Modifier' : 'Enregistrer'}">${icon(mine ? 'bookmark' : 'bookmark-plus', '2.7rem', 2.2)}</button>
+        ${tel ? `<a class="big" href="tel:${tel}" aria-label="Appeler">${icon('phone', '2.6rem', 2.2)}</a>` : ''}${site ? `<a class="big" href="${safe(site)}" target="_blank" rel="noopener" aria-label="Site web">${icon('globe', '2.6rem', 2.1)}</a>` : ''}</div>
+      ${d?.about ? `<p class="about">${safe(d.about)}</p>` : ''}
+      ${d?.hours ? `<h3>Horaires</h3><div class="group hours">${[...d.hours.slice(today), ...d.hours.slice(0, today)].map(([day, t], i) => `<div class="${i ? '' : 'on'}"><span>${i ? safe(day) : 'Aujourd’hui'}</span><b>${safe(t)}</b></div>`).join('')}</div>` : ''}
+      ${d?.reviews?.length ? `<h3>Avis</h3>${d.reviews.map((r) => `<article class="review"><div><b>${safe(r.by)}</b>${star(r.stars)}<span>${safe(r.when)}</span></div><p>${safe(r.text)}</p></article>`).join('')}` : ''}
+      ${d === undefined ? '' : `<a class="main-button more" href="${safe(d?.page || googlePage(p))}" target="_blank" rel="noopener">${icon('external-link', '2.2rem', 2.3)}${d?.from === 'google' ? 'Ouvrir dans Google Maps' : 'Note, photos et avis sur Google'}</a>`}
+      ${d?.from === 'google' ? '<p class="foot">Source : Google Maps</p>' : d !== undefined && !details.key ? '<p class="foot">Pour les voir ici directement : Réglages › Adresses › Fiches Google.</p>' : ''}`;
   }
 
   // -------------------------------------------------------------- Essence
@@ -219,16 +325,16 @@ export class Sheets {
 
   /** Réglages › Alertes : la clé est essayée pour de vrai avant d'être gardée. */
   async #connect(button) {
-    const field = this.root.querySelector('input[name="tomtom"]'), { model } = this;
+    const field = this.root.querySelector('input[type="password"]'), google = field.name === 'google', { model } = this;
     if (!field.value.trim()) {
       model.say('Colle d’abord ta clé');
       return;
     }
     button.disabled = true;
     button.textContent = 'Vérification…';
-    const r = await model.traffic.connect(field.value, model.here);
+    const r = google ? await model.details.connect(field.value) : await model.traffic.connect(field.value, model.here), who = google ? 'Google' : 'TomTom';
     field.blur();
-    model.say({ ok: 'Info trafic activée', refused: 'TomTom refuse cette clé. Recopie-la en entier.', offline: 'Pas de réponse de TomTom. Vérifie la connexion.' }[r]);
+    model.say({ ok: google ? 'Fiches Google activées' : 'Info trafic activée', refused: `${who} refuse cette clé. ${google ? 'Vérifie que « Places API (New) » est activée.' : 'Recopie-la en entier.'}`, offline: `Pas de réponse de ${who}. Vérifie la connexion.` }[r]);
     if (this.#name !== 'settings') return;
     if (r === 'ok') this.#fill();
     else {
@@ -240,7 +346,28 @@ export class Sheets {
   #click(e) {
     const { model } = this, { settings } = model, hit = (n) => e.target.closest(`[data-${n}]`);
     let b;
+    // Les boutons posés sur une ligne passent avant la ligne elle-même.
     if (hit('close')) this.close();
+    else if (hit('return')) this.open('destination', null, { back: true });
+    else if (hit('new')) this.open('address', { id: null });
+    else if ((b = hit('star'))) this.open('keep', { place: this.#search.results[b.dataset.star], label: this.#search.results[b.dataset.star].name.slice(0, 28), mark: markFor(this.#search.results[b.dataset.star].name) });
+    else if ((b = hit('pin'))) this.open('keep', { place: model.places.recents[b.dataset.pin], label: '', mark: 'star' });
+    else if (hit('save')) this.open('keep', { place: this.#arg, label: (this.#arg.osm ? this.#arg.name : '').slice(0, 28), mark: markFor(this.#arg.name) });
+    else if ((b = hit('move'))) this.open('address', { id: b.dataset.move });
+    else if ((b = hit('drop'))) {
+      const gone = model.places.find(b.dataset.drop);
+      model.places.drop(b.dataset.drop);
+      model.say(`${gone?.label ?? 'Adresse'} : supprimée`);
+      this.open('destination');
+    } else if (hit('keep')) this.#keep();
+    else if ((b = hit('mark'))) {
+      this.#arg.mark = b.dataset.mark;
+      this.#arg.chosen = true;
+      this.#fill();
+    } else if (hit('go')) {
+      const p = this.#arg;
+      model.go(p);
+    }
     else if ((b = hit('room'))) {
       this.#room = b.dataset.room;
       this.#help = false;
@@ -248,27 +375,37 @@ export class Sheets {
       this.root.querySelector('.body').scrollTop = 0;
     } else if ((b = hit('connect'))) this.#connect(b);
     else if (hit('paste')) {
-      const f = this.root.querySelector('input[name="tomtom"]');
+      const f = this.root.querySelector('input[type="password"]');
       navigator.clipboard?.readText?.().then((t) => { f.value = t.trim(); }, () => model.say('Colle avec un appui long dans la case'));
     } else if (hit('unplug')) model.traffic.forget();
+    else if (hit('ungoogle')) {
+      model.details.forget();
+      this.#fill();
+    }
     else if ((b = hit('widget'))) {
       const name = b.dataset.widget, list = settings.widgets.includes(name) ? settings.widgets.filter((n) => n !== name) : [...settings.widgets, name];
       if (list.length > MAX_WIDGETS) model.say(`${MAX_WIDGETS} widgets au plus : enlève-en un d’abord`);
       else settings.widgets = list;
     }
-    else if ((b = hit('edit'))) this.open('address', b.dataset.edit);
+    else if ((b = hit('edit'))) {
+      const p = model.places.find(b.dataset.edit);
+      if (p) this.open('keep', { id: p.id, place: p, label: p.label, mark: p.mark, chosen: true }); else this.open('address', { id: b.dataset.edit });
+    } else if ((b = hit('mine'))) model.go(model.places.find(b.dataset.mine));
     else if ((b = hit('forget'))) model.places.forget(model.places.recents[b.dataset.forget]);
     else if ((b = hit('set'))) {
       const [key, value] = b.dataset.set.split(':');
       settings[key] = value;
     } else if ((b = hit('toggle'))) settings[b.dataset.toggle] = !settings[b.dataset.toggle];
     else if ((b = hit('result'))) this.#choose(this.#search.results[b.dataset.result]);
-    else if ((b = hit('recent'))) this.#choose(model.places.recents[b.dataset.recent]);
+    else if ((b = hit('recent'))) {
+      const p = model.places.recents[b.dataset.recent];
+      if (this.#name === 'address') this.#choose(p); else model.go(p);
+    }
     else if ((b = hit('slot'))) model.goTo(b.dataset.slot);
     else if ((b = hit('open'))) this.open(b.dataset.open);
     else if ((b = hit('station'))) {
       const s = model.fuel.stations.find((x) => x.id === b.dataset.station);
-      if (s) this.#choose({ name: `Station, ${s.city}`, detail: s.address, lat: s.lat, lon: s.lon });
+      if (s) model.go({ name: `Station, ${s.city}`, detail: s.address, lat: s.lat, lon: s.lon });
     } else if (hit('guide')) {
       const p = this.#arg;
       this.close();
@@ -328,9 +465,27 @@ const ROOMS = {
       ${u.row('euro', 'c-amber', 'Les péages', '', u.toggle('avoidTolls'))}
       ${u.row('car', 'c-red', 'Les autoroutes', '', u.toggle('avoidHighways'))}
       ${u.row('ship', 'c-blue', 'Les ferries', '', u.toggle('avoidFerries'))}</div>
-      <h3>Voiture et adresses</h3><div class="group">
-      ${u.tall('fuel', 'c-green', 'Carburant', '', u.chips('fuel', Object.entries(FUELS)))}
-      ${Object.entries(SLOTS).map(([k, v]) => u.go(`data-edit="${k}"`, v.icon, k === 'home' ? 'c-blue' : 'c-amber', v.title, m.places[k]?.name ?? 'Ajouter')).join('')}</div>`,
+      <h3>Voiture</h3><div class="group">
+      ${u.tall('fuel', 'c-green', 'Carburant', '', u.chips('fuel', Object.entries(FUELS)))}</div>`,
+  },
+  places: {
+    title: 'Adresses', icon: 'bookmark', color: 'c-teal',
+    view: (u, m) => {
+      const { key, used, light } = m.details;
+      return `<h3>Mes adresses</h3><div class="group">
+        ${m.places.all.map((p) => u.go(`data-edit="${p.id}"`, p.mark, MARKS[p.mark]?.color ?? 'c-yellow', safe(p.label), p.label === p.name ? p.detail : p.name)).join('')}
+        ${Object.entries(SLOTS).filter(([k]) => !m.places[k]).map(([k, v]) => u.go(`data-edit="${k}"`, v.icon, MARKS[v.icon].color, v.title, 'Ajouter')).join('')}
+        ${u.go('data-new', 'map-pin-plus', 'c-grey', 'Ajouter une adresse', '')}</div>
+        <h3>Fiches Google</h3><div class="group">
+        ${key
+          ? u.row('star', 'c-yellow', light ? 'Note et horaires' : 'Note, photos, avis, horaires', light ? 'Activés avec ta clé de démonstration, 100 fiches par jour' : `Activés · ${used.places} fiche${used.places > 1 ? 's' : ''} ce mois-ci sur ${FREE.places} gratuites`, '<div class="chips"><button data-ungoogle>Retirer</button></div>')
+          : `${u.row('star', 'c-yellow', 'Note et horaires dans les fiches', 'Avec une clé de démonstration Google : gratuite, sans carte bancaire', '')}
+        <div class="steps"><p>1. Touche « Obtenir la clé » et connecte-toi avec ton compte Google.</p><p>2. Choisis « Get a Demo Key », copie la clé, puis colle-la ici.</p>
+        <p>Les photos et les avis demandent une clé Google avec carte bancaire : gratuite jusqu’à 1 000 fiches par mois, et Opel Dash s’arrête avant.</p>
+        <a class="main-button ink" href="${DEMO_KEY}" target="_blank" rel="noopener" style="width:100%">Obtenir la clé</a>
+        <div class="duo" style="margin-top:1rem"><input name="google" type="password" placeholder="Ta clé Google" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button data-paste>Coller</button></div>
+        <button class="main-button go-blue" data-connect style="width:100%">Activer</button></div>`}</div>`;
+    },
   },
   alerts: {
     title: 'Alertes', icon: 'triangle-alert', color: 'c-amber',
@@ -360,6 +515,7 @@ const ROOMS = {
       ${u.row('sun-moon', 'c-yellow', 'Couleurs', '', u.pick('look', [['auto', 'Auto'], ['day', 'Jour'], ['night', 'Nuit']]))}
       ${u.row('a-large-small', 'c-blue', 'Taille de l’affichage', '', u.pick('size', [['normal', 'Normale'], ['large', 'Grande'], ['huge', 'Géante']]))}
       ${u.row('sparkles', 'c-teal', 'Verre liquide', 'La carte se déforme dans les blocs', u.toggle('liquid'))}
+      ${u.row('keyboard', 'c-grey', 'Clavier', 'Celui de l’iPad déplace la page', u.pick('keys', [['dash', 'Opel Dash'], ['ipad', 'iPad']]))}
       ${u.row('moon', 'c-violet', 'Écran plus sombre la nuit', '', u.pick('dim', [['off', 'Non'], ['soft', 'Un peu'], ['deep', 'Beaucoup']]))}</div>
       <h3>Compteur</h3><div class="group"><div class="set tall"><div class="styles" style="display:grid;margin:0">${Object.entries(GAUGES).map(([k, g]) => `<button data-set="gauge:${k}" class="${m.settings.gauge === k ? 'on' : ''}" style="--tone:${rgba(m.night ? g.tone.light : g.tone.base)}"><div class="mini"><canvas data-gauge="${k}"></canvas><b class="wide">74</b></div>${g.title}</button>`).join('')}</div></div></div>
       <h3>Widgets</h3><div class="group">${u.tall('layout-grid', 'c-green', 'Trois au plus', 'Ils s’ouvrent quand tu touches la vitesse, puis se referment tout seuls', `<div class="chips">${Object.entries(CARDS).map(([k, c]) => `<button data-widget="${k}" class="${m.settings.widgets.includes(k) ? 'on' : ''}">${c.title}</button>`).join('')}</div>`)}</div>
