@@ -52,7 +52,8 @@ export class Keyboard {
     for (const n of ['pointerup', 'pointercancel', 'pointerleave']) this.el.addEventListener(n, () => this.#lift());
     // Avant que le champ prenne la main : l'iPad regarde `inputmode` à ce moment-là.
     document.addEventListener('pointerdown', (e) => this.#quiet(e.target.closest?.('label, input')?.querySelector?.('input') ?? e.target), true);
-    for (const n of ['pointerdown', 'mousedown', 'touchstart']) document.addEventListener(n, (e) => e.target.closest?.('[data-clear]') && e.preventDefault(), { passive: false });
+    // Avec une souris, la croix ne doit pas prendre la main au champ. Au doigt, surtout ne rien bloquer : l'iPad annulerait le toucher.
+    document.addEventListener('mousedown', (e) => e.target.closest?.('[data-clear]') && e.preventDefault());
     document.addEventListener('click', (e) => {
       const f = e.target.closest?.('[data-clear]')?.parentElement.querySelector('input');
       if (!f) return;

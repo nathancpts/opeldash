@@ -14,7 +14,7 @@ import { CarMotion } from '../web/js/motion.js';
 import { TripMeter } from '../web/js/trip.js';
 import { rollFrom } from '../web/js/tilt.js';
 import { byPrice, pickRoad, readStations, readWeather, skyIcon, tidy } from '../web/js/services.js';
-import { mergeResults, readBan, readPhoton, wazeApp, wazeWeb } from '../web/js/places.js';
+import { mergeResults, nearestFirst, readBan, readPhoton, wazeApp, wazeWeb } from '../web/js/places.js';
 import { article, readLanes, readRoute, roadName, sentence, signs } from '../web/js/route.js';
 import { Navigator } from '../web/js/navigator.js';
 import { inMeters, manoeuvre, warning } from '../web/js/phrases.js';
@@ -763,4 +763,11 @@ test('voiture sur la carte : elle grandit avec les rues, et n’est jamais plus 
   assert.ok(scaleAt(11, 48.87) > street * 0.7, 'toujours visible de loin');
   assert.ok(scaleAt(22, 48.87) >= (512 * 2 ** 22) / (40075016.686 * Math.cos((48.87 * Math.PI) / 180)) - 1e-6);
   assert.ok(SPANS.small.k < SPANS.normal.k && SPANS.normal.k < SPANS.large.k);
+});
+
+test('recherche : les magasins d’une même enseigne, du plus proche au plus loin', () => {
+  const near = { lat: 48.89, lon: 2.2 }, at = (name, lat, detail) => ({ name, lat, lon: 2.2, detail });
+  const list = [at('Lidl', 49.1, 'loin'), at('Lyon', 45.76, 'ville'), at('Lidl', 49.3, 'très loin'), at('LIDL', 48.891, 'à côté')];
+  assert.deepEqual(nearestFirst(list, near).map((r) => r.detail), ['à côté', 'ville', 'loin', 'très loin']);
+  assert.deepEqual(nearestFirst(list, null), list);
 });

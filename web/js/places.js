@@ -154,6 +154,15 @@ export function readBan(j) {
 }
 
 /** Une adresse avec un numéro passe par la Base adresse nationale d'abord ; un nom de lieu, par OpenStreetMap. */
+/** Plusieurs lieux du même nom, comme les magasins d'une enseigne : le plus proche d'abord. Les autres gardent leur place. */
+export function nearestFirst(list, near) {
+  if (!near) return list;
+  const groups = new Map();
+  for (const r of list) groups.set(plain(r.name), [...(groups.get(plain(r.name)) ?? []), r]);
+  for (const g of groups.values()) g.sort((a, b) => distance(near, a) - distance(near, b));
+  return list.map((r) => groups.get(plain(r.name)).shift());
+}
+
 export function mergeResults(text, addresses, spots) {
   const numbered = /\d/.test(text) || /^(rue|avenue|av|bd|boulevard|place|quai|chemin|route|impasse|all[ée]e|cours|square)\b/i.test(text.trim());
   const strong = addresses.filter((a) => (numbered ? a.score > 0.55 : a.score > 0.8));
@@ -174,10 +183,10 @@ export async function searchPlaces(text, near) {
   const bias = near ? { lat: near.lat.toFixed(4), lon: near.lon.toFixed(4) } : {};
   const answers = await Promise.allSettled([
     request('https://data.geopf.fr/geocodage/search?' + query({ q, limit: 5, autocomplete: 1, ...bias }), { timeout: 7000 }),
-    request('https://photon.komoot.io/api/?' + query({ q, lang: 'fr', limit: 9, ...bias }), { timeout: 7000 }),
+    request('https://photon.komoot.io/api/?' + query({ q, lang: 'fr', limit: 25, ...bias, ...(near ? { zoom: 13 } : {}) }), { timeout: 7000 }),
   ]);
   if (answers.every((a) => a.status === 'rejected')) throw new Error('Recherche impossible');
-  return mergeResults(q, readBan(answers[0].value), readPhoton(answers[1].value));
+  return mergeResults(q, readBan(answers[0].value), nearestFirst(readPhoton(answers[1].value), near));
 }
 
 /** Liens d'ouverture de Waze (developers.google.com/waze/deeplinks). */

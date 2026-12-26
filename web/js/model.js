@@ -31,6 +31,8 @@ export const MAX_WIDGETS = 3;
 
 /** Réglages : [valeur de départ, valeurs possibles ou vérification]. Enregistrés dès qu'ils changent. */
 const SETTINGS = {
+  // L'écran reste allumé
+  stay: YES,
   // Conduite
   warn: ['0', ['off', '0', '3', '5', '10']],
   beep: NO,
@@ -186,6 +188,8 @@ export class Model extends Emitter {
   #moved = Date.now();
   #touched = Date.now();
   #lock = null;
+  /** L'iPad a-t-il accepté de rester allumé ? null : pas encore demandé. */
+  awake = null;
   #timer = 0;
   #quiet = 0;
   #sunDay = '';
@@ -390,9 +394,9 @@ export class Model extends Emitter {
     this.touch();
   }
 
-  /** L'écran reste allumé en roulant, pendant un guidage, et dix minutes après le dernier mouvement ou toucher. */
+  /** L'iPad ne se met jamais en veille tant que l'appli est à l'écran. Réglage coupé : seulement en route, et dix minutes après. */
   async #awake() {
-    const want = ['waiting', 'computing', 'guiding'].includes(this.nav.phase) || this.demo || this.time - Math.max(this.#moved, this.#touched) < 600000;
+    const want = this.settings.stay || ['waiting', 'computing', 'guiding'].includes(this.nav.phase) || this.demo || this.time - Math.max(this.#moved, this.#touched) < 600000;
     if (want === !!this.#lock || !navigator.wakeLock) return;
     if (!want) {
       this.#lock.release?.();
@@ -403,9 +407,11 @@ export class Model extends Emitter {
     try {
       const lock = await navigator.wakeLock.request('screen');
       this.#lock = lock;
+      this.awake = true;
       lock.addEventListener('release', () => { if (this.#lock === lock) this.#lock = null; });
     } catch {
       this.#lock = null; // économie d'énergie : nouvel essai dans une seconde
+      this.awake = false;
     }
   }
 

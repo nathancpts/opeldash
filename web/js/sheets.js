@@ -624,6 +624,7 @@ const ROOMS = {
       ${u.row('a-large-small', 'c-blue', 'Taille de l’affichage', '', u.pick('size', [['normal', 'Normale'], ['large', 'Grande'], ['huge', 'Géante']]))}
       ${u.row('sparkles', 'c-teal', 'Verre liquide', 'La carte se déforme dans les blocs', u.toggle('liquid'))}
       ${u.row('keyboard', 'c-grey', 'Clavier', 'Celui de l’iPad déplace la page', u.pick('keys', [['dash', 'Opel Dash'], ['ipad', 'iPad']]))}
+      ${u.row('sun', 'c-amber', 'Écran toujours allumé', m.settings.stay && m.awake === false ? 'L’iPad refuse : coupe le mode Économie d’énergie' : 'L’iPad ne se met jamais en veille ici', u.toggle('stay'))}
       ${u.row('moon', 'c-violet', 'Écran plus sombre la nuit', '', u.pick('dim', [['off', 'Non'], ['soft', 'Un peu'], ['deep', 'Beaucoup']]))}</div>
       <h3>Compteur</h3><div class="group"><div class="set tall"><div class="styles" style="display:grid;margin:0">${Object.entries(GAUGES).map(([k, g]) => `<button data-set="gauge:${k}" class="${m.settings.gauge === k ? 'on' : ''}" style="--tone:${rgba(m.night ? g.tone.light : g.tone.base)}"><div class="mini"><canvas data-gauge="${k}"></canvas><b class="wide">74</b></div>${g.title}</button>`).join('')}</div></div></div>
       <h3>Widgets</h3><div class="group">${u.tall('layout-grid', 'c-green', 'Trois au plus', 'Ils s’ouvrent quand tu touches la vitesse, puis se referment tout seuls', `<div class="chips">${Object.entries(CARDS).map(([k, c]) => `<button data-widget="${k}" class="${m.settings.widgets.includes(k) ? 'on' : ''}">${c.title}</button>`).join('')}</div>`)}</div>
