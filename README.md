@@ -23,7 +23,8 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
   Le mouvement est continu, sans à-coups, même quand le GPS est imprécis ; sans itinéraire, la voiture est posée sur la route
   où elle roule. On peut zoomer et glisser en roulant : « Recentrer » ramène la carte, ou elle revient seule après 15 secondes.
   Dans un tunnel, sur un trajet, la position est estimée et les consignes continuent.
-- La voiture en volume sur la carte (trois tailles, sept couleurs), ou une flèche : Réglages › Carte › Repère.
+- La voiture en volume sur la carte (citadine ou compacte, trois tailles, sept couleurs), ou une flèche : Réglages › Carte › Repère.
+  La citadine est un modèle original ; elle est choisie toute seule quand « Ta voiture » est une petite voiture.
 - Vue autoroute : après 45 secondes à plus de 80 km/h sur une route rapide, un panneau glisse à gauche avec la vitesse, la voiture
   sur sa route et la musique. Il repart avant la sortie. Essai à l'arrêt : Réglages › Conduite › Essayer.
 - Monuments, musées, parcs, gares, hôpitaux et stations-service, chacun avec son pictogramme : les plus connus d'abord.

@@ -29,7 +29,7 @@ import { mapStyle, roadColors } from '../web/js/map-style.js';
 import { share } from '../web/js/draw.js';
 import { SimulatedDrive, demoRoute, speedPlan } from '../web/js/demo.js';
 import { isOver } from '../web/js/model.js';
-import { Garage, money, pace, readCars } from '../web/js/garage.js';
+import { Garage, MODELS, isCity, money, pace, readCars } from '../web/js/garage.js';
 import { atTime, dayKey, dayNews, holiday, readSky, skyRisk } from '../web/js/voyage.js';
 import { nameStations, readBrands } from '../web/js/brands.js';
 import { findStops, planStops, rate, readDetours, stopPlace, windowFor } from '../web/js/stops.js';
@@ -795,6 +795,12 @@ test('ta voiture : consommation, autonomie et niveau qui baisse', () => {
   assert.ok(cold > mild * 1.1 && cold < mild * 1.25, 'le froid use la batterie');
   assert.deepEqual([money(0.7449), money(9.9), money(41.6)], ['0,74 €', '9,90 €', '42 €']);
   store.remove?.('level');
+});
+
+test('voiture sur la carte : la citadine pour les petites voitures', () => {
+  for (const n of ['Dacia Sandero', 'Renault Zoé 52 kWh', 'Opel Corsa Electric', 'Peugeot e-208', 'Citroën ë-C3', 'Fiat 500e 42 kWh', 'Mini Cooper SE']) assert.ok(isCity(n), n);
+  for (const n of ['', null, 'Tesla Model 3 Propulsion', 'Peugeot e-3008 73 kWh', 'Renault Mégane E-Tech 60 kWh', 'Opel Astra Electric', 'BMW i4', 'Volkswagen ID.3 58 kWh']) assert.ok(!isCity(n), String(n));
+  assert.ok(MODELS.some((m) => isCity(m.name)));
 });
 
 test('consommations officielles : une ligne par motorisation', () => {

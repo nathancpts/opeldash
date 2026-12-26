@@ -1,7 +1,7 @@
 // Ta voiture posée sur la carte : tournée comme elle, à une taille accordée aux rues, avec son ombre, ses phares la nuit,
 // ses feux stop et ses clignotants.
 import { clamp, delta } from './geo.js';
-import { PAINTS, RAD, Vehicle, buffer, carFile, mul, program, spinX, spinZ } from './vehicle.js';
+import { BODIES, PAINTS, RAD, Vehicle, buffer, carFile, mul, program, spinX, spinZ } from './vehicle.js';
 
 /** Tailles au choix : points de l'écran pour un mètre de voiture, à l'échelle d'une rue (zoom 17). */
 export const SPANS = { small: { title: 'Petite', k: 10 }, normal: { title: 'Normale', k: 15.5 }, large: { title: 'Grande', k: 23 } };
@@ -13,22 +13,22 @@ export const scaleAt = (zoom, lat, span = 'normal') => Math.max((SPANS[span] ?? 
 const FLOOR_V = `#version 300 es
 in vec2 at; uniform mat4 uAll; uniform vec4 uRect; out vec2 p; void main() { p = uRect.xy + at * uRect.zw; gl_Position = uAll * vec4(p.x, 0., p.y, 1.); }`;
 const FLOOR_F = `#version 300 es
-precision highp float; in vec2 p; out vec4 o; uniform float uNight, uBrake, uAlpha; uniform vec3 uTone; uniform vec2 uBlink;
+precision highp float; in vec2 p; out vec4 o; uniform float uNight, uBrake, uAlpha; uniform vec3 uTone, uBox; uniform vec2 uBlink;
 float box(vec2 q, vec2 h, float r) { vec2 d = abs(q) - h + r; return length(max(d, 0.)) + min(max(d.x, d.y), 0.) - r; }
 float beam(vec2 q, float x) {
-  float y = q.y - 2.25; if (y < 0.) return 0.;
+  float y = q.y - (uBox.z + uBox.y - .29); if (y < 0.) return 0.;
   float w = .40 + y * .27, c = (q.x - x * (1. + y * .05)) / w;
   return exp(-c * c * 1.5) * smoothstep(0., .9, y) * exp(-y * .22) * (1. - smoothstep(4., 11., y));
 }
 float spot(vec2 c) { vec2 q = p - c; return exp(-dot(q, q) * 1.5); }
 void main() {
-  vec2 q = p - vec2(0., .24);
-  float shade = (1. - smoothstep(-.60, .62, box(q, vec2(1.0, 2.30), .5))) * mix(.52, .72, uNight);
-  float d = max(0., box(q, vec2(.96, 2.26), .8)), ring = exp(-d * 1.25) * smoothstep(3.4, 0., d);
+  vec2 q = p - vec2(0., uBox.z), size = uBox.xy; float nose = uBox.z + uBox.y - .64, tail = uBox.z - uBox.y;
+  float shade = (1. - smoothstep(-.60, .62, box(q, size, .5))) * mix(.52, .72, uNight);
+  float d = max(0., box(q, size - .04, .8)), ring = exp(-d * 1.25) * smoothstep(3.4, 0., d);
   vec3 light = uTone * ring * mix(.38, .42, uNight);
   light += vec3(.86, .92, 1.) * (beam(p, .58) + beam(p, -.58)) * .50 * uNight;
-  light += vec3(1., .06, .04) * exp(-pow(length((p - vec2(0., -2.45)) * vec2(.85, 1.1)), 2.) * 1.4) * uBrake * mix(.16, .46, uNight);
-  light += vec3(1., .56, .08) * (uBlink.x * (spot(vec2(1.25, 1.9)) + spot(vec2(1.25, -1.6))) + uBlink.y * (spot(vec2(-1.25, 1.9)) + spot(vec2(-1.25, -1.6)))) * .8;
+  light += vec3(1., .06, .04) * exp(-pow(length((p - vec2(0., tail - .39)) * vec2(.85, 1.1)), 2.) * 1.4) * uBrake * mix(.16, .46, uNight);
+  light += vec3(1., .56, .08) * (uBlink.x * (spot(vec2(size.x + .25, nose)) + spot(vec2(size.x + .25, tail + .46))) + uBlink.y * (spot(vec2(-size.x - .25, nose)) + spot(vec2(-size.x - .25, tail + .46)))) * .8;
   o = vec4(light, max(shade, max(light.r, max(light.g, light.b)) * mix(.8, .25, uNight))) * uAlpha;
 }`;
 
@@ -71,9 +71,24 @@ export class Car3D {
     // Un changement de style recrée les couches, pas la carte graphique : le modèle y est déjà.
     if (this.#kit) return;
     this.working = false;
-    carFile().then((file) => {
+    this.#load();
+  }
+
+  #body = 'compact';
+  /** Modèle choisi dans les réglages. La voiture en place reste visible jusqu'à ce que l'autre soit prête. */
+  get body() { return this.#body; }
+  set body(name) {
+    if (!BODIES[name] || name === this.#body) return;
+    this.#body = name;
+    if (this.#map) this.#load();
+  }
+
+  #load() {
+    const body = this.#body;
+    carFile(body).then((file) => {
+      if (body !== this.#body) return;
       this.#file = file;
-      map.triggerRepaint();
+      this.#map.triggerRepaint();
     }).catch((e) => console.warn('Voiture en volume absente :', e.message));
   }
 
@@ -103,6 +118,12 @@ export class Car3D {
   }
 
   render(gl, args) {
+    if (this.#kit && this.#file) {
+      this.#kit.car.dispose();
+      this.#kit.car = new Vehicle(gl, this.#file);
+      this.#file = null;
+      this.#pop = 0.6;
+    }
     if (!this.#kit && this.#file) {
       try {
         this.#kit = { car: new Vehicle(gl, this.#file), floor: program(gl, FLOOR_V, FLOOR_F, ['at']), quad: gl.createVertexArray() };
@@ -146,6 +167,7 @@ export class Car3D {
     gl.uniform1f(floor.uBrake, this.#brake);
     gl.uniform1f(floor.uAlpha, this.#alpha);
     gl.uniform3fv(floor.uTone, this.tone);
+    gl.uniform3fv(floor.uBox, kit.car.body.box);
     gl.uniform2fv(floor.uBlink, sides);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 

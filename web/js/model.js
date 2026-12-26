@@ -6,7 +6,7 @@ import { CARDS } from './cards.js';
 import { ChargeService, choose } from './charge.js';
 import { Chime } from './chime.js';
 import { GAUGES } from './draw.js';
-import { Garage, HOME_PRICE, RESERVE, STREET_PRICE, TOLL, money } from './garage.js';
+import { Garage, HOME_PRICE, isCity, RESERVE, STREET_PRICE, TOLL, money } from './garage.js';
 import { distance } from './geo.js';
 import { LocationService } from './location.js';
 import { LyricsService } from './lyrics.js';
@@ -18,7 +18,7 @@ import { PlaceStore, called, wazeApp } from './places.js';
 import { RoadMatcher } from './roads.js';
 import { travelTime } from './route.js';
 import { FUELS, FuelService, LimitService, WeatherService } from './services.js';
-import { PAINTS } from './vehicle.js';
+import { BODIES, PAINTS } from './vehicle.js';
 import { SpotifyService } from './spotify.js';
 import { findStops, stopPlace } from './stops.js';
 import { nameStations } from './brands.js';
@@ -52,6 +52,7 @@ const SETTINGS = {
   marker: ['car', ['car', 'arrow']],
   span: ['normal', ['small', 'normal', 'large']],
   paint: ['white', Object.keys(PAINTS)],
+  body: ['compact', Object.keys(BODIES)],
   // Carte
   view: ['3d', ['3d', '2d']],
   north: NO,
@@ -283,6 +284,8 @@ export class Model extends Emitter {
     this.lyrics.on('change', touch);
     this.settings.on('change', (key) => this.#changed(key));
     this.gps.adjust = +this.settings.adjust;
+    // Voiture déjà choisie avant l'arrivée de la citadine : elle prend le bon gabarit.
+    if (store.get('set.body') === null && isCity(this.settings.carName)) this.settings.body = 'city';
     this.#speech();
     this.#light();
   }

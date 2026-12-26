@@ -416,3 +416,10 @@ Modèle modifié pour Opel Dash : géométrie allégée, éclairage calculé
 d'avance, couleurs au choix, logos retirés. Il est fourni tel quel, sans
 aucune garantie. Ses auteurs n'approuvent pas et ne soutiennent pas
 particulièrement Opel Dash.
+
+
+======================================================================
+Citadine (voiture au choix sur la carte et dans la vue autoroute)
+======================================================================
+Modèle original dessiné pour Opel Dash : il ne reproduit aucune voiture existante.
+Ses roues viennent de « Car Concept » (ci-dessus, CC BY 4.0), rétrécies et allégées.

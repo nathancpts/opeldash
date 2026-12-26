@@ -1,6 +1,7 @@
 // Ta voiture : ce qu'elle consomme, ce qu'elle emporte, et donc ce que coûte un trajet et jusqu'où elle peut aller.
 import { Emitter, decimal, query, request, store } from './base.js';
 import { clamp, lerp } from './geo.js';
+import { plain } from './places.js';
 import { tidy } from './services.js';
 
 /**
@@ -23,6 +24,10 @@ export const MODELS = [
   ['Nissan Leaf 39 kWh', 39, 46, 17.5, 'chademo'], ['Nissan Ariya', 63, 130, 18], ['Toyota bZ4X', 64, 150, 15.9], ['Ford Puma Gen-E', 43, 100, 13.1], ['Volvo EX30', 64, 153, 17], ['Smart #1', 62, 150, 16.8],
   ['BMW iX1', 64, 130, 17.3], ['BMW i4', 81, 205, 16.5], ['Mini Cooper E', 36, 75, 14.1], ['Mini Cooper SE', 49, 95, 15], ['Mercedes EQA', 66, 100, 17.4],
 ].map(([name, battery, power, draw, plug = 'ccs']) => ({ name, battery, power, draw, plug }));
+
+/** Petites voitures : sur la carte, c'est la citadine qui leur ressemble le plus. */
+const SMALL = /\b(sandero|spring|clio|twingo|zoe|renault 5|modus|108|107|206|207|208|c1|c2|c3|corsa|adam|karl|500e?|panda|punto|grande panda|ypsilon|polo|up|fox|fiesta|ka|yaris|aygo|i10|i20|inster|picanto|rio|ibiza|mii|fabia|citigo|micra|swift|ignis|celerio|jazz|mini|cooper|smart|fortwo|forfour|t03|dolphin surf|mg3|colt|space star|a1|mazda ?2)\b/i;
+export const isCity = (name) => SMALL.test(plain(name));
 
 /** Une voiture consomme plus dans les embouteillages et à 130 qu'à 80 : [allure moyenne en km/h, part de la consommation habituelle]. */
 const PACE = {

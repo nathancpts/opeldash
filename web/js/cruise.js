@@ -55,7 +55,7 @@ export class Cruise {
     this.#out = null;
     const box = () => (tall ? { y: this.el.offsetHeight + 40 } : { x: -this.el.offsetWidth - 40 });
     if (on) {
-      this.#scene ??= new Scene(this.$.canvas);
+      this.#scene ??= new Scene(this.$.canvas, { body: this.model.settings.body });
       this.el.hidden = false;
       if (animate) arrive(this.el, box(), { time: 0.7, bounce: 0.04, fade: 0 });
       return;
@@ -118,7 +118,7 @@ export class Cruise {
     if (!this.open || !this.#scene) return;
     const { model } = this, { gps, car, nav } = model, trial = model.trial && gps.kmh < 5, p = nav.phase === 'guiding' ? nav.progress : null, h = p && model.alerts.ahead[0];
     Object.assign(this.#scene, {
-      night: model.night, paint: model.settings.paint, guiding: !!p || trial, ghost: gps.lost && !trial, tone,
+      night: model.night, paint: model.settings.paint, body: model.settings.body, guiding: !!p || trial, ghost: gps.lost && !trial, tone,
       speed: trial ? TRIAL.kmh / 3.6 : car.rolling,
       hazard: h && h.distance < 165 ? { from: h.distance, to: Math.max(h.distance + 14, h.end - p.along), color: rgb(lineColor(h)) } : null,
       road: trial ? null : ahead(car),

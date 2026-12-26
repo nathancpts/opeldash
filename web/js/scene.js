@@ -1,7 +1,7 @@
 // La route devant toi, en volume : ta voiture, la chaussée avec ses vrais virages, et ton trajet peint dessus en bleu.
 // Repère : x vers la gauche, y vers le haut, z vers l'avant, en mètres ; la voiture est à l'origine.
 import { clamp } from './geo.js';
-import { GROW, PAINTS, RAD, Vehicle, WHEEL_RADIUS, buffer, carFile, mul, program, spinX, spinZ } from './vehicle.js';
+import { BODIES, PAINTS, RAD, Vehicle, buffer, carFile, mul, program, spinX, spinZ } from './vehicle.js';
 
 const ROAD_V = `#version 300 es
 in vec2 at; in vec2 st; uniform mat4 uCam; out vec2 vS; void main() { vS = st; gl_Position = uCam * vec4(at.x, 0., at.y, 1.); }`;
@@ -124,20 +124,40 @@ export class Scene {
   #still = 0;
   #now = 0;
 
-  constructor(canvas, { shade = 'img/voiture-ombre.png' } = {}) {
+  constructor(canvas, { body = 'compact' } = {}) {
     this.#canvas = canvas;
-    this.#load(shade).catch((e) => console.warn('Voiture en volume absente :', e.message));
+    this.#body = body;
+    this.#load().catch((e) => console.warn('Voiture en volume absente :', e.message));
   }
 
-  async #load(shade) {
-    const gl = this.#canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: 'high-performance' });
+  #body;
+  /** Modèle choisi dans les réglages. */
+  set body(name) {
+    if (!BODIES[name] || name === this.#body) return;
+    this.#body = name;
+    if (this.#kit) this.#swap(name).catch((e) => console.warn('Voiture en volume absente :', e.message));
+  }
+
+  async #swap(name) {
+    const [model, picture] = await Promise.all([carFile(name), photo(BODIES[name].shade)]);
+    if (name !== this.#body) return;
+    const gl = this.#gl;
+    this.#kit.car.dispose();
+    this.#kit.car = new Vehicle(gl, model);
+    gl.bindTexture(gl.TEXTURE_2D, this.#kit.shadow);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+  }
+
+  async #load() {
+    const name = this.#body, gl = this.#canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL 2');
-    const [model, picture] = await Promise.all([carFile(), new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = shade; })]);
+    const [model, picture] = await Promise.all([carFile(name), photo(BODIES[name].shade)]);
     this.#kit = build(gl, model, picture);
     this.#gl = gl;
     this.#canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.working = false; });
     this.working = true;
     this.onReady?.();
+    if (name !== this.#body) this.#swap(this.#body).catch(() => {});
   }
 
   /** Forme de la route devant : écart latéral en mètres (vers la gauche) à une distance donnée. `at(d)` rend { x, z } dans le repère de la voiture. */
@@ -167,7 +187,7 @@ export class Scene {
     const stop = this.#push < -0.8 || (speed < 0.4 && this.#still < 30) ? 1 : 0;
     this.#brake += (stop - this.#brake) * ease(stop ? 0.05 : 0.16);
     this.#travel = (this.#travel + speed * dt) % 1200;
-    this.#wheel = (this.#wheel + (speed * dt) / WHEEL_RADIUS) % (2 * Math.PI);
+    this.#wheel = (this.#wheel + (speed * dt) / this.#kit.car.radius) % (2 * Math.PI);
     this.#route += ((this.guiding ? 1 : 0) - this.#route) * ease(0.35);
     this.#fade += ((this.ghost ? 0.45 : 1) - this.#fade) * ease(0.3);
     const p = PAINTS[this.paint] ?? PAINTS.white;
@@ -232,7 +252,8 @@ export class Scene {
     gl.useProgram(shade.program);
     gl.bindVertexArray(quad);
     gl.uniformMatrix4fv(shade.uCam, false, cam);
-    gl.uniform4f(shade.uRect, -1.8 * GROW[0], -2.76 * GROW[2], 3.6 * GROW[0], 6 * GROW[2]);
+    const { grow, rear: lamp, front } = car.body;
+    gl.uniform4f(shade.uRect, -1.8 * grow[0], -2.76 * grow[2], 3.6 * grow[0], 6 * grow[2]);
     gl.uniform1f(shade.uForce, (this.night ? 0.95 : 0.9) * this.#fade);
     gl.bindTexture(gl.TEXTURE_2D, shadow);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -247,7 +268,7 @@ export class Scene {
     gl.uniformMatrix4fv(halo.uCam, false, cam);
     const flare = (place, size, tone, power) => {
       if (power <= 0.01) return;
-      const spot = place.map((v, i) => v * GROW[i]);
+      const spot = place;
       const facing = clamp(dot(unit(eye.map((e, i) => e - spot[i])), [0, 0.12, Math.sign(spot[2])]) * 1.6, 0, 1), k = (size * h) / Math.hypot(...eye.map((e, i) => e - spot[i])) / 100;
       gl.uniform3fv(halo.uSpot, spot);
       gl.uniform2f(halo.uSize, (k * 2.4) / w, (k * 1.2) / h);
@@ -255,12 +276,19 @@ export class Scene {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     };
     const rear = (night ? 0.2 : 0.01) + this.#brake * (night ? 0.42 : 0.3);
-    for (const x of [0.52, -0.52]) flare([x, 0.965, -1.62], 150, [1, 0.07, 0.05], rear);
-    for (const x of [0.68, -0.68]) flare([x, 0.655, 2.24], 300, [0.72, 0.84, 1], night ? 0.75 : 0.12);
+    for (const s of [1, -1]) flare([lamp[0] * s, lamp[1], lamp[2]], 150, [1, 0.07, 0.05], rear);
+    for (const s of [1, -1]) flare([front[0] * s, front[1], front[2]], 300, [0.72, 0.84, 1], night ? 0.75 : 0.12);
     gl.depthMask(true);
     gl.bindVertexArray(null);
   }
 }
+
+const photo = (src) => new Promise((ok, no) => {
+  const i = new Image();
+  i.onload = () => ok(i);
+  i.onerror = no;
+  i.src = src;
+});
 
 function mixView(a, b, t) {
   const o = {};

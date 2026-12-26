@@ -61,7 +61,7 @@ map.onDrawn = () => {
 /** Réglages qui changent la carte ou l'écran. */
 function apply(key) {
   const s = model.settings;
-  map.taste = { north: s.north, zoom: s.zoom, relief: s.relief, spots: s.spots, tone: s.route, marker: s.marker, span: s.span, paint: s.paint };
+  map.taste = { north: s.north, zoom: s.zoom, relief: s.relief, spots: s.spots, tone: s.route, marker: s.marker, span: s.span, paint: s.paint, body: s.body };
   map.flow = s.flow && !model.demo ? model.traffic.tiles : null;
   liquid.on = s.liquid;
   document.body.dataset.dim = s.dim;

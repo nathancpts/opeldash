@@ -13,12 +13,15 @@ export const PAINTS = {
   sand: { title: 'Sable', rgb: [0.5, 0.38, 0.23], metal: 0.6 },
 };
 
-/** Le modèle est une étude de style, très large et très basse. On lui rend les mesures d'une compacte : 4,5 m sur 1,9 m, et 1,4 m de haut. */
-export const GROW = [0.85, 1.2, 1.035];
-/** Les roues restent rondes. */
-const ROUND = 1.1;
-/** Rayon d'une roue, en mètres. */
-export const WHEEL_RADIUS = 0.384 * ROUND;
+/**
+ * Voitures au choix. La compacte part d'une étude de style très large et très basse, à qui on rend les mesures d'une vraie voiture :
+ * 4,5 m sur 1,9 m, et 1,4 m de haut (`grow`), avec des roues qui restent rondes (`round`). La citadine, dessinée pour Opel Dash,
+ * est déjà à ses mesures : 3,9 m sur 1,8 m. `box` : demi-largeur, demi-longueur et milieu, pour l'ombre et les phares au sol.
+ */
+export const BODIES = {
+  city: { title: 'Citadine', file: 'img/citadine.bin', shade: 'img/citadine-ombre.png', grow: [1, 1, 1], round: 1, box: [0.9, 1.97, -0.03], rear: [0.6, 0.872, -1.95], front: [0.55, 0.7, 1.82] },
+  compact: { title: 'Compacte', file: 'img/voiture.bin', shade: 'img/voiture-ombre.png', grow: [0.85, 1.2, 1.035], round: 1.1, box: [1, 2.3, 0.24], rear: [0.442, 1.158, -1.677], front: [0.578, 0.786, 2.318] },
+};
 
 const LIGHT = `
 float band(float v, float a, float b, float e) { return smoothstep(a - e, a + e, v) * (1. - smoothstep(b - e, b + e, v)); }
@@ -73,6 +76,8 @@ void main() {
     float on = vP.x > 0. ? uBlink.x : uBlink.y; c = vec3(.10, .04, .005); glow = vec3(2.3, .95, .06) * on;
   } else if (uKind == 7) {
     c = vec3(.017, .018, .020) * soft * ao + studio(r, .6) * .03 * so;
+  } else if (uKind == 10) {
+    c = vec3(.62, .63, .60) * soft * ao + studio(r, .35) * .05 * so;
   } else if (uKind == 8) {
     c = vec3(.10, .105, .115) * soft * ao + studio(r, .16) * vec3(.30, .31, .34) * so;
   } else {
@@ -85,7 +90,7 @@ void main() {
 }`;
 
 /** Matière de chaque pièce du fichier. */
-const KINDS = { peinture: 0, bas: 1, toit: 2, vitre: 2, noir: 3, interieur: 3, phare: 4, stop: 5, clignotant: 6, pneu: 7, rayons: 8, jante: 9, disque: 9, etrier: 8 };
+const KINDS = { peinture: 0, bas: 1, laque: 1, plaque: 10, toit: 2, vitre: 2, noir: 3, interieur: 3, phare: 4, stop: 5, clignotant: 6, pneu: 7, rayons: 8, jante: 9, disque: 9, etrier: 8 };
 const WHEEL = ['pneu', 'rayons', 'jante', 'disque', 'etrier'];
 
 // -------------------------------------------------------------- Petits calculs de matrices (en colonnes)
@@ -129,46 +134,65 @@ export const buffer = (gl, type, data, use = gl.STATIC_DRAW) => {
   return b;
 };
 
-let file = null;
-/** Le modèle, chargé une seule fois pour toute l'appli. */
-export const carFile = (source = 'img/voiture.bin') => (file ??= (async () => {
+const files = new Map();
+/** Le modèle choisi, chargé une seule fois pour toute l'appli. */
+export function carFile(body) {
+  const known = files.get(body);
+  if (known) return known;
+  const asked = readCar(BODIES[body].file).then((f) => ({ ...f, body: BODIES[body] }));
+  files.set(body, asked);
+  asked.catch(() => files.delete(body));
+  return asked;
+}
+async function readCar(source) {
   const r = await fetch(source);
   if (!r.ok) throw new Error('modèle ' + r.status);
   const raw = await r.arrayBuffer(), n = new DataView(raw).getUint32(0, true);
   return { info: JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, n))), blob: raw.slice(4 + n) };
-})().catch((e) => {
-  file = null;
-  throw e;
-}));
+}
 
 export class Vehicle {
   #gl;
   #parts = {};
   #hubs;
   #kit;
+  #buffers = [];
 
   /** `file` : ce que rend `carFile()`. */
-  constructor(gl, { info, blob }) {
+  constructor(gl, { info, blob, body }) {
     this.#gl = gl;
-    this.#hubs = info.moyeux.map(([x, , z]) => [x * GROW[0], WHEEL_RADIUS, z * GROW[2]]);
+    this.body = body;
+    const { grow, round } = body;
+    /** Rayon d'une roue, en mètres. */
+    this.radius = info.moyeux[0][1] * round;
+    this.#hubs = info.moyeux.map(([x, , z]) => [x * grow[0], this.radius, z * grow[2]]);
     this.#kit = program(gl, VERTEX, FRAGMENT, ['at', 'nor']);
     for (const [name, [at, points, count]] of Object.entries(info.groupes)) {
       const vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
-      buffer(gl, gl.ARRAY_BUFFER, new Uint8Array(blob, at, points * 12));
+      this.#buffers.push(buffer(gl, gl.ARRAY_BUFFER, new Uint8Array(blob, at, points * 12)));
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 3, gl.SHORT, true, 8, 0);
       gl.enableVertexAttribArray(1);
       gl.vertexAttribPointer(1, 4, gl.BYTE, true, 4, points * 8);
-      buffer(gl, gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(blob.slice(at + points * 12, at + points * 12 + count * 2)));
+      this.#buffers.push(buffer(gl, gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(blob.slice(at + points * 12, at + points * 12 + count * 2))));
       this.#parts[name] = { vao, count, wheel: WHEEL.includes(name), kind: KINDS[name] };
     }
     gl.bindVertexArray(null);
   }
 
+  /** Rend la mémoire de la carte graphique, quand une autre voiture prend sa place. */
+  dispose() {
+    const gl = this.#gl;
+    for (const p of Object.values(this.#parts)) gl.deleteVertexArray(p.vao);
+    for (const b of this.#buffers) gl.deleteBuffer(b);
+    gl.deleteProgram(this.#kit.program);
+    this.#parts = {};
+  }
+
   /** `color` : [r, v, b, métal]. `eye` : l'œil, dans le repère de la voiture. `sides` : clignotants [gauche, droite]. `flip` : -1 pour son reflet au sol. */
   draw({ cam, lean, color, eye, night, brake = 0, sides = [0, 0], fade = 1, flip = 1, steer = 0, roll = 0 }) {
-    const gl = this.#gl, k = this.#kit;
+    const gl = this.#gl, k = this.#kit, { grow, round } = this.body;
     gl.useProgram(k.program);
     gl.uniformMatrix4fv(k.uCam, false, cam);
     gl.uniform3f(k.uPaint, color[0], color[1], color[2]);
@@ -180,14 +204,14 @@ export class Vehicle {
     gl.uniform1f(k.uFade, fade);
     gl.uniform1f(k.uFlip, flip);
     gl.uniformMatrix4fv(k.uPart, false, lean);
-    gl.uniform3fv(k.uGrow, GROW);
+    gl.uniform3fv(k.uGrow, grow);
     for (const p of Object.values(this.#parts)) {
       if (p.wheel) continue;
       gl.uniform1i(k.uKind, p.kind);
       gl.bindVertexArray(p.vao);
       gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_SHORT, 0);
     }
-    gl.uniform3f(k.uGrow, ROUND, ROUND, ROUND);
+    gl.uniform3f(k.uGrow, round, round, round);
     for (const [x, y, z] of this.#hubs) {
       let still = move(x, y, z);
       if (z > 0) still = mul(still, spinY(steer));

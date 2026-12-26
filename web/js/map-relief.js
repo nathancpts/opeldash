@@ -89,8 +89,8 @@ export class ReliefMap {
   #hazards = [];
   #incidents = [];
   #flow = null;
-  /** Choix des réglages : { north, zoom, relief, spots, tone, marker, span, paint }. */
-  #taste = { north: false, zoom: 'normal', relief: true, spots: 'all', tone: 'blue', marker: 'car', span: 'normal', paint: 'white' };
+  /** Choix des réglages : { north, zoom, relief, spots, tone, marker, span, paint, body }. */
+  #taste = { north: false, zoom: 'normal', relief: true, spots: 'all', tone: 'blue', marker: 'car', span: 'normal', paint: 'white', body: 'compact' };
   liquid = new Liquid();
   /** La voiture en volume. La flèche prend sa place si on la préfère, ou tant que le modèle n'est pas là. */
   model = new Car3D();
@@ -246,7 +246,7 @@ export class ReliefMap {
 
   /** La voiture prend sa peinture, sa taille, et la lumière du moment. */
   #tint() {
-    Object.assign(this.model, { night: this.#night, tone: this.tone, paint: this.#taste.paint, span: this.#taste.span });
+    Object.assign(this.model, { night: this.#night, tone: this.tone, paint: this.#taste.paint, span: this.#taste.span, body: this.#taste.body });
     this.map?.triggerRepaint();
   }
 

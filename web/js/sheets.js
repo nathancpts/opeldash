@@ -12,11 +12,11 @@ import { MAX_WIDGETS } from './model.js';
 import { safe } from './music.js';
 import { DEMO_KEY, FREE, googlePage } from './details.js';
 import { FORMATS, asPlace, energySheet, garageSheet, pins, stopLine } from './energy-view.js';
-import { MODELS, findCars, money } from './garage.js';
+import { MODELS, findCars, isCity, money } from './garage.js';
 import { MARKS, SLOTS, markFor, searchPlaces, wazeWeb } from './places.js';
 import { signs, travelTime } from './route.js';
 import { FUELS } from './services.js';
-import { PAINTS } from './vehicle.js';
+import { BODIES, PAINTS } from './vehicle.js';
 import { arrive, fromSpot, lastTouched, leave } from './spring.js';
 import { REASONS } from './player.js';
 import { packUp, takeBack } from './transfer.js';
@@ -468,6 +468,8 @@ export class Sheets {
     const field = this.root.querySelector('input[name="model"]');
     field.value = '';
     field.blur();
+    // La voiture dessinée sur la carte prend le bon gabarit. Il se change dans Réglages › Carte.
+    this.model.settings.body = isCity(this.model.settings.carName) ? 'city' : 'compact';
     this.#fill();
     this.root.querySelector('.body').scrollTop = 0;
   }
@@ -759,8 +761,8 @@ const TRAFFIC = {
 };
 
 /** Rubriques des réglages. `view` rend le contenu de la rubrique ouverte. */
-/** Couleur de la voiture, la même sur la carte et dans la vue autoroute. */
-const paints = (u, m) => u.tall('palette', 'c-amber', 'Couleur de la voiture', '', `<div class="tones">${Object.entries(PAINTS).map(([k, p]) => `<button data-set="paint:${k}" class="${m.settings.paint === k ? 'on' : ''}" style="--tone:rgb(${p.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.45))).join(' ')})" aria-label="${p.title}"></button>`).join('')}</div>`);
+/** Modèle et couleur de la voiture, les mêmes sur la carte et dans la vue autoroute. */
+const paints = (u, m) => u.row('car-front', 'c-violet', 'Modèle', '', u.pick('body', Object.entries(BODIES).map(([k, b]) => [k, b.title]))) + u.tall('palette', 'c-amber', 'Couleur de la voiture', '', `<div class="tones">${Object.entries(PAINTS).map(([k, p]) => `<button data-set="paint:${k}" class="${m.settings.paint === k ? 'on' : ''}" style="--tone:rgb(${p.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.45))).join(' ')})" aria-label="${p.title}"></button>`).join('')}</div>`);
 
 /** Où en est le lecteur intégré, en quelques mots. */
 const PLAYERS = ({ spotify: s }) => (!s.here ? 'L’appli Spotify doit être ouverte' : s.wantsGrant ? 'Il manque ton accord : ouvre la musique' : { ready: 'Prêt', failed: REASONS[s.player.reason], loading: 'Connexion…', connecting: 'Connexion…', waiting: 'Se connecte au prochain toucher', off: '' }[s.player.state]);
