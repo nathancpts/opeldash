@@ -61,7 +61,7 @@ map.onDrawn = () => {
 /** Réglages qui changent la carte ou l'écran. */
 function apply(key) {
   const s = model.settings;
-  map.taste = { north: s.north, zoom: s.zoom, relief: s.relief, spots: s.spots, tone: s.route };
+  map.taste = { north: s.north, zoom: s.zoom, relief: s.relief, spots: s.spots, tone: s.route, marker: s.marker, span: s.span, paint: s.paint };
   map.flow = s.flow && !model.demo ? model.traffic.tiles : null;
   liquid.on = s.liquid;
   document.body.dataset.dim = s.dim;
@@ -90,6 +90,9 @@ model.on('refresh', () => {
     const tall = document.body.classList.contains('stacked');
     map.anchor = home.desk || home.low ? 0.3 : model.cards && !tall ? 0.42 : model.settings.north || tall ? 0.5 : 0.6;
     map.step = model.nav.progress?.step ?? null;
+    // Le clignotant s'allume avant de tourner, comme sur la vraie voiture.
+    const p = model.nav.phase === 'guiding' ? model.nav.progress : null, near = p && p.distance < Math.max(55, model.gps.kmh * 1.4), way = p?.step.kind ?? '';
+    map.signal = !near || way === 'arrive' ? 0 : way.endsWith('left') || way === 'uturn' ? -1 : way.endsWith('right') || way === 'roundabout' ? 1 : 0;
   });
 });
 model.on('light', light);

@@ -1,6 +1,7 @@
 // Feuilles par-dessus la carte : destination, essence, réglages.
 import { KINDS, detailOf, titleOf } from './alerts.js';
 import { clock, decimal, duration, written } from './base.js';
+import { SPANS } from './car3d.js';
 import { CARDS } from './cards.js';
 import { GAUGES, drawGauge, rgba } from './draw.js';
 import { distance } from './geo.js';
@@ -13,7 +14,7 @@ import { DEMO_KEY, FREE, googlePage } from './details.js';
 import { MARKS, SLOTS, markFor, searchPlaces, wazeWeb } from './places.js';
 import { signs, travelTime } from './route.js';
 import { FUELS, byPrice } from './services.js';
-import { PAINTS } from './scene.js';
+import { PAINTS } from './vehicle.js';
 import { arrive, fromSpot, lastTouched, leave } from './spring.js';
 import { packUp, takeBack } from './transfer.js';
 import { VERSION } from './version.js';
@@ -523,6 +524,9 @@ const TRAFFIC = {
 };
 
 /** Rubriques des réglages. `view` rend le contenu de la rubrique ouverte. */
+/** Couleur de la voiture, la même sur la carte et dans la vue autoroute. */
+const paints = (u, m) => u.tall('palette', 'c-amber', 'Couleur de la voiture', '', `<div class="tones">${Object.entries(PAINTS).map(([k, p]) => `<button data-set="paint:${k}" class="${m.settings.paint === k ? 'on' : ''}" style="--tone:rgb(${p.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.45))).join(' ')})" aria-label="${p.title}"></button>`).join('')}</div>`);
+
 const ROOMS = {
   drive: {
     title: 'Conduite', icon: 'gauge', color: 'c-red',
@@ -533,12 +537,15 @@ const ROOMS = {
       ${u.tall('gauge', 'c-blue', 'Coller au compteur de ta voiture', 'Opel Dash montre ta vitesse réelle. Un compteur d’origine affiche toujours un peu plus.', u.chips('adjust', [['0', 'Vitesse réelle'], ['2', '+2 %'], ['3', '+3 %'], ['4', '+4 %'], ['5', '+5 %'], ['6', '+6 %']]))}</div>
       <h3>Vue autoroute</h3><div class="group">
       ${u.row('car-front', 'c-violet', 'Ta voiture sur la route', 'Un panneau s’ouvre à gauche sur les longues lignes droites, et se referme avant ta sortie', u.toggle('cruise'))}
-      ${m.settings.cruise ? u.tall('palette', 'c-amber', 'Couleur de la voiture', '', `<div class="tones">${Object.entries(PAINTS).map(([k, p]) => `<button data-set="paint:${k}" class="${m.settings.paint === k ? 'on' : ''}" style="--tone:rgb(${p.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.45))).join(' ')})" aria-label="${p.title}"></button>`).join('')}</div>`) + u.row('eye', 'c-blue', 'Essayer', 'Même à l’arrêt', '<div class="chips"><button data-trial>Voir</button></div>') : ''}</div>
+      ${m.settings.cruise ? paints(u, m) + u.row('eye', 'c-blue', 'Essayer', 'Même à l’arrêt', '<div class="chips"><button data-trial>Voir</button></div>') : ''}</div>
       <h3>Fatigue</h3><div class="group">${u.row('coffee', 'c-amber', 'Rappel de pause', 'Après deux heures de route', u.toggle('pause'))}</div>`,
   },
   map: {
     title: 'Carte', icon: 'map', color: 'c-blue',
-    view: (u, m) => `<div class="group">
+    view: (u, m) => `<h3>Toi sur la carte</h3><div class="group">
+      ${u.row('car-front', 'c-violet', 'Repère', '', u.pick('marker', [['car', 'Voiture'], ['arrow', 'Flèche']]))}
+      ${m.settings.marker === 'car' ? u.row('car', 'c-teal', 'Taille de la voiture', 'Elle grandit avec les rues quand tu zoomes', u.pick('span', Object.entries(SPANS).map(([k, v]) => [k, v.title]))) + paints(u, m) : ''}</div>
+      <h3>Carte</h3><div class="group">
       ${u.row('map', 'c-blue', 'Vue', '', u.pick('view', [['2d', '2D'], ['3d', '3D']]))}
       ${u.row('compass', 'c-red', 'Nord toujours en haut', 'Sinon, la carte tourne avec la route', u.toggle('north'))}
       ${u.row('zoom-in', 'c-teal', 'Zoom', '', u.pick('zoom', [['near', 'Proche'], ['normal', 'Normal'], ['far', 'Large']]))}

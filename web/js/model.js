@@ -15,7 +15,7 @@ import { PlaceStore, called, wazeApp } from './places.js';
 import { RoadMatcher } from './roads.js';
 import { travelTime } from './route.js';
 import { FUELS, FuelService, LimitService, WeatherService } from './services.js';
-import { PAINTS } from './scene.js';
+import { PAINTS } from './vehicle.js';
 import { SpotifyService } from './spotify.js';
 import { Straight } from './straight.js';
 import { PARIS, isNight, sunDay } from './sun.js';
@@ -37,6 +37,9 @@ const SETTINGS = {
   sensors: NO,
   pause: YES,
   cruise: YES,
+  // Repère sur la carte : la voiture en volume, ou une flèche
+  marker: ['car', ['car', 'arrow']],
+  span: ['normal', ['small', 'normal', 'large']],
   paint: ['white', Object.keys(PAINTS)],
   // Carte
   view: ['3d', ['3d', '2d']],

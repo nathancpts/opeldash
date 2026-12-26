@@ -1,85 +1,7 @@
 // La route devant toi, en volume : ta voiture, la chaussée avec ses vrais virages, et ton trajet peint dessus en bleu.
 // Repère : x vers la gauche, y vers le haut, z vers l'avant, en mètres ; la voiture est à l'origine.
 import { clamp } from './geo.js';
-
-const RAD = Math.PI / 180;
-
-/** Peintures : couleur, et part de métal. */
-export const PAINTS = {
-  white: { title: 'Blanc', rgb: [0.86, 0.87, 0.89], metal: 0.12 },
-  black: { title: 'Noir', rgb: [0.012, 0.013, 0.016], metal: 0.3 },
-  grey: { title: 'Gris', rgb: [0.17, 0.18, 0.2], metal: 0.75 },
-  blue: { title: 'Bleu', rgb: [0.012, 0.09, 0.42], metal: 0.6 },
-  red: { title: 'Rouge', rgb: [0.46, 0.006, 0.014], metal: 0.55 },
-  green: { title: 'Vert', rgb: [0.006, 0.13, 0.075], metal: 0.6 },
-  sand: { title: 'Sable', rgb: [0.5, 0.38, 0.23], metal: 0.6 },
-};
-
-const LIGHT = `
-float band(float v, float a, float b, float e) { return smoothstep(a - e, a + e, v) * (1. - smoothstep(b - e, b + e, v)); }
-/* Studio photo autour de la voiture : un ciel doux, deux longs panneaux lumineux au-dessus, un mur clair derrière. \`s\` : flou du reflet. */
-vec3 studio(vec3 d, float s) {
-  vec3 dark = mix(vec3(.010, .012, .018), vec3(.060, .074, .108), smoothstep(-.05, .95, d.y));
-  vec3 fair = mix(vec3(.50, .53, .58), vec3(.90, .94, 1.), smoothstep(-.08, .55, d.y));
-  vec3 c = mix(fair, dark, uNight);
-  c = mix(c, mix(vec3(.16, .17, .19), vec3(.004, .005, .008), uNight), 1. - smoothstep(-.10 - s * .5, .03 + s * .5, d.y));
-  float up = max(d.y, .02), e = .07 + s * 1.3; vec2 p = d.xz / up;
-  float strips = band(abs(p.x), .42, 1.02, e) * (1. - smoothstep(3.2 - e, 3.2 + e * 2., abs(p.y))) * smoothstep(.02, .2, d.y);
-  c += strips * mix(vec3(1.05), vec3(.92, 1.0, 1.16), uNight) * mix(.62, 1.05, uNight) / (1. + s * 1.7);
-  float side = band(d.y, .10, .27, .05 + s * .5) * smoothstep(.35, .95, abs(d.x));
-  c += side * mix(vec3(.55), vec3(.30, .44, .80), uNight) * mix(.4, .85, uNight);
-  float back = band(d.y, .16, .42, .06 + s * .5) * smoothstep(.45, .95, -d.z);
-  c += back * mix(vec3(.5), vec3(.46, .56, .80), uNight) * mix(.35, .55, uNight);
-  return c;
-}`;
-
-const CAR_V = `#version 300 es
-in vec3 at; in vec4 nor; uniform mat4 uCam, uPart; uniform float uFlip; out vec3 vP, vN; out float vAo;
-void main() { vec4 p = uPart * vec4(at * 2.6, 1.); vP = p.xyz; vN = mat3(uPart) * nor.xyz; vAo = nor.w; p.y *= uFlip; gl_Position = uCam * p; }`;
-
-const CAR_F = `#version 300 es
-precision highp float; in vec3 vP, vN; in float vAo; out vec4 o;
-uniform vec3 uPaint, uEye; uniform float uMetal, uNight, uBrake, uFlip, uFade; uniform vec2 uBlink; uniform int uKind;
-${LIGHT}
-vec3 tone(vec3 c) { c *= mix(1.06, 1.22, uNight); return clamp((c * (2.51 * c + .03)) / (c * (2.43 * c + .59) + .14), 0., 1.); }
-void main() {
-  vec3 n = normalize(vN), v = normalize(uEye - vP); if (dot(n, v) < 0.) n = -n;
-  vec3 r = reflect(-v, n); float nv = clamp(dot(n, v), 0., 1.), f = pow(1. - nv, 5.), ao = clamp(vAo, 0., 1.), so = clamp(ao * 1.25 - .12, 0., 1.);
-  // Le reflet s'éteint là où la voiture se cache elle-même le ciel.
-  so *= smoothstep(-.35, .12, r.y + ao * .4);
-  vec3 soft = studio(normalize(n + vec3(0., .25, 0.)), .9), c = vec3(0.), glow = vec3(0.);
-  if (uKind == 0) {
-    vec3 base = uPaint * soft * mix(1.0, .55, uMetal) * ao;
-    vec3 flake = uPaint * studio(r, .34) * uMetal * 1.5 * so;
-    c = base + flake + studio(r, .015) * (.045 + .80 * f) * so;
-  } else if (uKind == 1) {
-    c = vec3(.012, .013, .016) * soft + studio(r, .10) * (.05 + .55 * f) * so;
-  } else if (uKind == 2) {
-    c = mix(vec3(.020, .026, .034), vec3(.004, .006, .010), uNight) + studio(r, .01) * (.075 + .85 * f) * so;
-  } else if (uKind == 3) {
-    c = vec3(.016) * soft * ao + studio(r, .5) * .025 * so;
-  } else if (uKind == 4) {
-    c = vec3(.05) + vec3(.9, .95, 1.) * .4; glow = mix(vec3(.55), vec3(1.7, 1.85, 2.1), uNight);
-  } else if (uKind == 5) {
-    c = vec3(.16, .004, .006); glow = vec3(1.9, .05, .045) * (mix(.12, .5, uNight) + uBrake * 1.2);
-  } else if (uKind == 6) {
-    float on = vP.x > 0. ? uBlink.x : uBlink.y; c = vec3(.10, .04, .005); glow = vec3(2.3, .95, .06) * on;
-  } else if (uKind == 7) {
-    c = vec3(.017, .018, .020) * soft * ao + studio(r, .6) * .03 * so;
-  } else if (uKind == 8) {
-    c = vec3(.10, .105, .115) * soft * ao + studio(r, .16) * vec3(.30, .31, .34) * so;
-  } else {
-    c = vec3(.50, .52, .55) * studio(r, .22) * so + vec3(.04) * soft;
-  }
-  c = tone(c + glow);
-  float a = uFade;
-  if (uFlip < 0.) a *= .34 * exp(-vP.y * 2.6);
-  o = vec4(pow(c, vec3(1. / 2.2)) * a, a);
-}`;
-
-/** Matière de chaque pièce du fichier. */
-const KINDS = { peinture: 0, bas: 1, toit: 2, vitre: 2, noir: 3, interieur: 3, phare: 4, stop: 5, clignotant: 6, pneu: 7, rayons: 8, jante: 9, disque: 9, etrier: 8 };
-const WHEEL = ['pneu', 'rayons', 'jante', 'disque', 'etrier'];
+import { GROW, PAINTS, RAD, Vehicle, WHEEL_RADIUS, buffer, carFile, mul, program, spinX, spinZ } from './vehicle.js';
 
 const ROAD_V = `#version 300 es
 in vec2 at; in vec2 st; uniform mat4 uCam; out vec2 vS; void main() { vS = st; gl_Position = uCam * vec4(at.x, 0., at.y, 1.); }`;
@@ -123,12 +45,6 @@ in vec2 at; uniform mat4 uCam; uniform vec3 uSpot; uniform vec2 uSize; out vec2 
 const HALO_F = `#version 300 es
 precision mediump float; in vec2 p; out vec4 o; uniform vec3 uTone; void main() { float d = 1. - min(1., length(p)); o = vec4(uTone * (d * d * d * .8 + pow(d, 9.) * .8), 0.); }`;
 
-// -------------------------------------------------------------- Petits calculs de matrices (en colonnes)
-const mul = (a, b) => {
-  const o = new Float32Array(16);
-  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
-  return o;
-};
 const lens = (fov, aspect, low = 0, near = 0.2, far = 400) => {
   const f = 1 / Math.tan((fov * RAD) / 2);
   return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, low, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0];
@@ -140,10 +56,6 @@ const look = (eye, to) => {
   const z = unit(eye.map((v, i) => v - to[i])), x = unit(cross([0, 1, 0], z)), y = cross(z, x);
   return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1];
 };
-const spinX = (a) => { const [s, c] = [Math.sin(a), Math.cos(a)]; return [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]; };
-const spinY = (a) => { const [s, c] = [Math.sin(a), Math.cos(a)]; return [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]; };
-const spinZ = (a) => { const [s, c] = [Math.sin(a), Math.cos(a)]; return [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; };
-const move = (x, y, z, sx = 1) => [sx, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
 
 /** Points de vue, derrière la voiture : hauteur en degrés, distance, ouverture, point visé en avant de la voiture, sa hauteur, et de combien il descend dans l'image. */
 export const VIEWS = {
@@ -212,17 +124,16 @@ export class Scene {
   #still = 0;
   #now = 0;
 
-  constructor(canvas, { source = 'img/voiture.bin', shade = 'img/voiture-ombre.png' } = {}) {
+  constructor(canvas, { shade = 'img/voiture-ombre.png' } = {}) {
     this.#canvas = canvas;
-    this.#load(source, shade).catch((e) => console.warn('Voiture en volume absente :', e.message));
+    this.#load(shade).catch((e) => console.warn('Voiture en volume absente :', e.message));
   }
 
-  async #load(source, shade) {
+  async #load(shade) {
     const gl = this.#canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL 2');
-    const [raw, picture] = await Promise.all([fetch(source).then((r) => r.arrayBuffer()), new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = shade; })]);
-    const n = new DataView(raw).getUint32(0, true), info = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, n)));
-    this.#kit = build(gl, info, raw.slice(4 + n), picture);
+    const [model, picture] = await Promise.all([carFile(), new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = shade; })]);
+    this.#kit = build(gl, model, picture);
     this.#gl = gl;
     this.#canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.working = false; });
     this.working = true;
@@ -256,7 +167,7 @@ export class Scene {
     const stop = this.#push < -0.8 || (speed < 0.4 && this.#still < 30) ? 1 : 0;
     this.#brake += (stop - this.#brake) * ease(stop ? 0.05 : 0.16);
     this.#travel = (this.#travel + speed * dt) % 1200;
-    this.#wheel += (speed * dt) / 0.384;
+    this.#wheel = (this.#wheel + (speed * dt) / WHEEL_RADIUS) % (2 * Math.PI);
     this.#route += ((this.guiding ? 1 : 0) - this.#route) * ease(0.35);
     this.#fade += ((this.ghost ? 0.45 : 1) - this.#fade) * ease(0.3);
     const p = PAINTS[this.paint] ?? PAINTS.white;
@@ -285,7 +196,7 @@ export class Scene {
   }
 
   #draw() {
-    const gl = this.#gl, { car, road, shade, halo, parts, quad, shadow, hubs } = this.#kit, v = this.#view, { width: w, height: h } = this.#canvas, night = this.night ? 1 : 0;
+    const gl = this.#gl, { car, road, shade, halo, quad, shadow } = this.#kit, v = this.#view, { width: w, height: h } = this.#canvas, night = this.night ? 1 : 0;
     const rise = v.rise * RAD, to = [0, v.up, v.ahead];
     const eye = [0, to[1] + Math.sin(rise) * v.away, to[2] - Math.cos(rise) * v.away];
     const cam = mul(lens(v.fov, w / h, v.low), look(eye, to));
@@ -312,36 +223,7 @@ export class Scene {
 
     // La voiture, d'abord dans le reflet du sol, puis pour de vrai.
     const lean = mul(spinZ(-this.#steer * clamp(this.speed / 20, 0, 1) * 0.06), spinX(clamp(-this.#push * 0.004, -0.02, 0.02)));
-    gl.useProgram(car.program);
-    gl.uniformMatrix4fv(car.uCam, false, cam);
-    gl.uniform3fv(car.uPaint, this.#color.slice(0, 3));
-    gl.uniform1f(car.uMetal, this.#color[3]);
-    gl.uniform3fv(car.uEye, eye);
-    gl.uniform1f(car.uNight, night);
-    gl.uniform1f(car.uBrake, this.#brake);
-    gl.uniform2fv(car.uBlink, sides);
-    gl.uniform1f(car.uFade, this.#fade);
-    const drawCar = (flip) => {
-      gl.uniform1f(car.uFlip, flip);
-      for (const [name, part] of Object.entries(parts)) {
-        gl.uniform1i(car.uKind, KINDS[name]);
-        gl.bindVertexArray(part.vao);
-        if (!WHEEL.includes(name)) {
-          gl.uniformMatrix4fv(car.uPart, false, lean);
-          gl.drawElements(gl.TRIANGLES, part.count, gl.UNSIGNED_SHORT, 0);
-          continue;
-        }
-        for (const [x, y, z] of hubs) {
-          const side = Math.sign(x), turned = z > 0 ? spinY(this.#steer) : null, roll = name === 'etrier' ? null : spinX(this.#wheel % (2 * Math.PI));
-          let m = move(x, y, z, 1);
-          if (turned) m = mul(m, turned);
-          m = mul(m, move(0, 0, 0, side));
-          if (roll) m = mul(m, roll);
-          gl.uniformMatrix4fv(car.uPart, false, new Float32Array(m));
-          gl.drawElements(gl.TRIANGLES, part.count, gl.UNSIGNED_SHORT, 0);
-        }
-      }
-    };
+    const drawCar = (flip) => car.draw({ cam, lean, color: this.#color, eye, night, brake: this.#brake, sides, fade: this.#fade, flip, steer: this.#steer, roll: this.#wheel });
     gl.enable(gl.DEPTH_TEST);
     drawCar(-1);
     gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -350,13 +232,12 @@ export class Scene {
     gl.useProgram(shade.program);
     gl.bindVertexArray(quad);
     gl.uniformMatrix4fv(shade.uCam, false, cam);
-    gl.uniform4f(shade.uRect, -1.8, -2.76, 3.6, 6);
+    gl.uniform4f(shade.uRect, -1.8 * GROW[0], -2.76 * GROW[2], 3.6 * GROW[0], 6 * GROW[2]);
     gl.uniform1f(shade.uForce, (this.night ? 0.95 : 0.9) * this.#fade);
     gl.bindTexture(gl.TEXTURE_2D, shadow);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
     gl.enable(gl.DEPTH_TEST);
-    gl.useProgram(car.program);
     drawCar(1);
 
     // Éclat des feux, seulement quand ils regardent vers nous.
@@ -364,8 +245,9 @@ export class Scene {
     gl.useProgram(halo.program);
     gl.bindVertexArray(quad);
     gl.uniformMatrix4fv(halo.uCam, false, cam);
-    const flare = (spot, size, tone, power) => {
+    const flare = (place, size, tone, power) => {
       if (power <= 0.01) return;
+      const spot = place.map((v, i) => v * GROW[i]);
       const facing = clamp(dot(unit(eye.map((e, i) => e - spot[i])), [0, 0.12, Math.sign(spot[2])]) * 1.6, 0, 1), k = (size * h) / Math.hypot(...eye.map((e, i) => e - spot[i])) / 100;
       gl.uniform3fv(halo.uSpot, spot);
       gl.uniform2f(halo.uSize, (k * 2.4) / w, (k * 1.2) / h);
@@ -386,54 +268,15 @@ function mixView(a, b, t) {
   return o;
 }
 
-function program(gl, vertex, fragment, names) {
-  const make = (type, text) => {
-    const s = gl.createShader(type);
-    gl.shaderSource(s, text);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'shader');
-    return s;
-  };
-  const p = gl.createProgram();
-  gl.attachShader(p, make(gl.VERTEX_SHADER, vertex));
-  gl.attachShader(p, make(gl.FRAGMENT_SHADER, fragment));
-  names.forEach((n, i) => gl.bindAttribLocation(p, i, n));
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'programme');
-  const out = { program: p };
-  for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
-    const { name } = gl.getActiveUniform(p, i);
-    out[name] = gl.getUniformLocation(p, name);
-  }
-  return out;
-}
-
-function build(gl, info, blob, picture) {
-  const parts = {}, put = (type, data, use = gl.STATIC_DRAW) => {
-    const b = gl.createBuffer();
-    gl.bindBuffer(type, b);
-    gl.bufferData(type, data, use);
-    return b;
-  };
-  for (const [name, [at, points, count]] of Object.entries(info.groupes)) {
-    const vao = gl.createVertexArray();
-    gl.bindVertexArray(vao);
-    put(gl.ARRAY_BUFFER, new Uint8Array(blob, at, points * 12));
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.SHORT, true, 8, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.BYTE, true, 4, points * 8);
-    put(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(blob.slice(at + points * 12, at + points * 12 + count * 2)));
-    parts[name] = { vao, count };
-  }
+function build(gl, model, picture) {
   const quad = gl.createVertexArray();
   gl.bindVertexArray(quad);
-  put(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]));
+  buffer(gl, gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]));
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   const road = { ...program(gl, ROAD_V, ROAD_F, ['at', 'st']), vao: gl.createVertexArray(), data: new Float32Array(STEPS.length * 8) };
   gl.bindVertexArray(road.vao);
-  road.buffer = put(gl.ARRAY_BUFFER, road.data, gl.DYNAMIC_DRAW);
+  road.buffer = buffer(gl, gl.ARRAY_BUFFER, road.data, gl.DYNAMIC_DRAW);
   for (const i of [0, 1]) {
     gl.enableVertexAttribArray(i);
     gl.vertexAttribPointer(i, 2, gl.FLOAT, false, 16, i * 8);
@@ -444,5 +287,5 @@ function build(gl, info, blob, picture) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
   for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
   for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
-  return { parts, quad, road, shadow, hubs: info.moyeux, car: program(gl, CAR_V, CAR_F, ['at', 'nor']), shade: program(gl, SHADE_V, SHADE_F, ['at']), halo: program(gl, HALO_V, HALO_F, ['at']) };
+  return { quad, road, shadow, car: new Vehicle(gl, model), shade: program(gl, SHADE_V, SHADE_F, ['at']), halo: program(gl, HALO_V, HALO_F, ['at']) };
 }

@@ -730,6 +730,7 @@ test('vue autoroute : après une longue ligne droite seulement, et elle s’effa
   assert.equal(w.on, false, 'fermée du doigt : elle ne revient pas tout de suite');
   [w, t] = run([[400, fast]], w, t);
   assert.equal(w.on, true);
+});
 
 test('Hauteur de l’écran : la page s’allonge une fois, et rien ne saute', async () => {
   const { ScreenGuard } = await import('../web/js/screen.js');
@@ -751,4 +752,13 @@ test('Hauteur de l’écran : la page s’allonge une fois, et rien ne saute', a
   assert.deepEqual(run(700, 700), [0, 0], 'petite fenêtre : rien ne bouge');
   const [last, moves] = run(788, 820, { follows: true });
   assert.ok(last === 32 && moves <= 3, 'même si l’iPad se contredit, l’écran se fige');
+});
+
+test('voiture sur la carte : elle grandit avec les rues, et n’est jamais plus petite qu’en vrai', async () => {
+  const { SPANS, scaleAt } = await import('../web/js/car3d.js'), wide = 1.9, street = scaleAt(17, 48.87);
+  assert.ok(street * wide > 24 && street * wide < 34, 'dans une rue, à peu près la largeur de la chaussée');
+  assert.ok(scaleAt(18.5, 48.87) > street && scaleAt(15, 48.87) < street);
+  assert.ok(scaleAt(11, 48.87) > street * 0.7, 'toujours visible de loin');
+  assert.ok(scaleAt(22, 48.87) >= (512 * 2 ** 22) / (40075016.686 * Math.cos((48.87 * Math.PI) / 180)) - 1e-6);
+  assert.ok(SPANS.small.k < SPANS.normal.k && SPANS.normal.k < SPANS.large.k);
 });
