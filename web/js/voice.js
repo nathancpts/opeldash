@@ -3,7 +3,7 @@
 import { context, ready, unlock } from './audio.js';
 import { wait } from './base.js';
 
-export const VOICES = { lea: 'Léa', ipad: 'iPad' };
+export const VOICES = { lea: 'Léa', hugo: 'Hugo', ipad: 'iPad' };
 /** À changer quand les enregistrements changent : l'iPad les garde pour toujours. */
 const TAKE = 1;
 /** Silence après chaque morceau, en secondes : court après une distance, plus long après une phrase finie. */

@@ -23,10 +23,13 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
   Le mouvement est continu, sans à-coups, même quand le GPS est imprécis ; sans itinéraire, la voiture est posée sur la route
   où elle roule. On peut zoomer et glisser en roulant : « Recentrer » ramène la carte, ou elle revient seule après 15 secondes.
   Dans un tunnel, sur un trajet, la position est estimée et les consignes continuent.
+- La voiture en volume sur la carte (trois tailles, sept couleurs), ou une flèche : Réglages › Carte › Repère.
+- Vue autoroute : après 45 secondes à plus de 80 km/h sur une route rapide, un panneau glisse à gauche avec la vitesse, la voiture
+  sur sa route et la musique. Il repart avant la sortie. Essai à l'arrêt : Réglages › Conduite › Essayer.
 - Monuments, musées, parcs, gares, hôpitaux et stations-service, chacun avec son pictogramme : les plus connus d'abord.
 - Info trafic TomTom (clé gratuite) : lignes rouges sur les routes, accidents, incendies, travaux, routes barrées contournées toutes seules,
   heure d'arrivée avec les bouchons. Une seule alerte à la fois, puis elle s'efface. Météo dangereuse et rappel de pause, sans clé.
-- Guidage au choix : dans Opel Dash (tracé et voix) ou dans l'appli Waze.
+- Guidage au choix : dans Opel Dash (tracé et voix) ou dans l'appli Waze. Un toucher sur la manœuvre ouvre les étapes : ajouter un arrêt, tout voir, arrêter.
 - Spotify (Premium) avec paroles synchronisées. Trois widgets au choix, ouverts d'un toucher sur la vitesse.
 - Verre liquide : les blocs déforment la carte comme de vraies lentilles (dessinés par la carte graphique, `web/js/liquid.js`).
 - Fenêtre étroite à côté de Waze : la carte disparaît, le reste se range en colonne.

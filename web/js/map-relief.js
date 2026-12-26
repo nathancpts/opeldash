@@ -294,8 +294,10 @@ export class ReliefMap {
   #paintHazards() {
     const line = this.#route?.line;
     if (!this.#ready) return;
-    this.map.getSource('hazard')?.setData(collection(...(line ? this.#hazards : []).filter((h) => h.end - h.start > 8)
-      .map((h) => ({ ...lineString(line.slice(h.start, h.end)), properties: { color: lineColor(h) } }))));
+    // Ce qui est déjà derrière la voiture disparaît avec le tracé.
+    const from = Math.max(0, this.#trimmed);
+    this.map.getSource('hazard')?.setData(collection(...(line ? this.#hazards : []).filter((h) => h.end - Math.max(h.start, from) > 8)
+      .map((h) => ({ ...lineString(line.slice(Math.max(h.start, from), h.end)), properties: { color: lineColor(h) } }))));
   }
 
   /** Toutes les perturbations des environs, avec leur bulle. */
@@ -637,5 +639,6 @@ export class ReliefMap {
     this.#trimmed = at;
     const near = line.slice(at, this.#split);
     set('near', near.length > 1 ? lineString(near) : collection());
+    if (this.#hazards.some((h) => h.start < at && h.end > at - 60)) this.#paintHazards();
   }
 }
