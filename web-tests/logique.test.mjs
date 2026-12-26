@@ -1,7 +1,7 @@
 // Tests de la logique de l'appli web : `node --test web-tests/`
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RouteLine, bearing, compass, decodePolyline6, delta, distance, fraction, metersPerPixel, offset } from '../web/js/geo.js';
+import { RouteLine, bearing, compass, decodePolyline6, delta, distance, offset } from '../web/js/geo.js';
 import { HORIZON, PARIS, isNight, sunAltitude, sunDay } from '../web/js/sun.js';
 import { clock, decimal, duration, price, spoken, written, Queue } from '../web/js/base.js';
 import { LocationService, SpeedFilter } from '../web/js/location.js';
@@ -15,7 +15,6 @@ import { Navigator } from '../web/js/navigator.js';
 import { bestVoice } from '../web/js/voice.js';
 import { base64url, pickDevice, readPlayer, readPlaylists, readRecent, readSearch } from '../web/js/spotify.js';
 import { lineAt, parseLyrics, simplified } from '../web/js/lyrics.js';
-import { WazeFrame, entry, focus, safeZone, wazePage, wazeZoom } from '../web/js/map-waze.js';
 import { reliefZoom } from '../web/js/map-relief.js';
 import { mapStyle } from '../web/js/map-style.js';
 import { share } from '../web/js/draw.js';
@@ -348,35 +347,7 @@ test('paroles synchronisées', () => {
   assert.equal(simplified('Live'), 'Live');
 });
 
-test('page Waze : la voiture tombe au bon pixel', () => {
-  // Mesuré sur la vraie page (26/12/2026) : fenêtre 1366 × 1318, zoom 14, tuile 8298/5635 à gauche 639 et en haut 530.
-  const size = { w: 1366, h: 1318 - 300 }, f = new WazeFrame({ lat: 48.87165, lon: 2.3329 }, 14, size);
-  near(f.x + 8298 * 256, 639, 1);
-  near(f.y + 5635 * 256 + 104, 530, 1);
-  // Seconde mesure : 820 × 1474, zoom 16, tuile 33192/22542 à gauche 233 et en haut 721.
-  const g = new WazeFrame({ lat: 48.87165, lon: 2.3329 }, 16, { w: 820, h: 1474 - 300 });
-  near(g.x + 33192 * 256, 233, 1);
-  near(g.y + 22542 * 256 + 104, 721, 1);
-  assert.equal(wazePage({ lat: 48.1, lon: 2.3 }, 16), 'https://embed.waze.com/fr/iframe?zoom=16&lat=48.100000&lon=2.300000');
-});
-
-test('page Waze : zoom selon la vitesse et place pour rouler', () => {
-  assert.deepEqual([50, 80, 130].map((k) => wazeZoom(k / 3.6, 16)), [16, 15, 15]);
-  assert.deepEqual([50, 65, 120].map((k) => wazeZoom(k / 3.6, 15)), [16, 15, 14]);
-  assert.deepEqual([90, 105].map((k) => wazeZoom(k / 3.6, 14)), [15, 14]);
-  for (const size of [{ w: 1180, h: 820 }, { w: 820, h: 1180 }, { w: 1366, h: 1024 }, { w: 1024, h: 1366 }, { w: 820, h: 1180, free: 386 }]) {
-    for (const course of [0, 45, 90, 135, 180, 225, 270, 315]) {
-      const p = entry(size, 0.6, course, true), z = safeZone(size, 0.6);
-      assert.ok(p.x > z.left && p.x < z.right && p.y > z.top && p.y < z.bottom, `${JSON.stringify(size)} ${course}`);
-      assert.ok(p.y < size.h - 166, 'jamais sous le bandeau');
-    }
-    assert.ok(focus(size, 0.6).x <= size.w / 2);
-  }
-  near(metersPerPixel(48.87, 16), 1.571, 0.005);
-  near(fraction({ lat: 0, lon: 0 }).y, 0.5, 1e-9);
-});
-
-test('carte 3D : zoom et style valides', () => {
+test('carte : zoom et style valides', () => {
   assert.ok(reliefZoom(0) > 17 && reliefZoom(130 / 3.6) < 15.5);
   for (const night of [true, false]) {
     const s = mapStyle(night), ids = s.layers.map((l) => l.id);

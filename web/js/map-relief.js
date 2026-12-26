@@ -1,4 +1,4 @@
-// Carte en relief : la vue suit la voiture, inclinée, orientée dans le sens de la marche, avec le tracé du guidage.
+// Carte de l'appli : elle suit la voiture et tourne dans le sens de la route. En 3D inclinée, ou en 2D vue de dessus.
 import { clamp, delta, lerp, normalize } from './geo.js';
 import { mapImages, mapStyle } from './map-style.js';
 
@@ -24,7 +24,8 @@ export class ReliefMap {
   #night = true;
   #anchor = 0.6;
   #size = { w: 0, h: 0 };
-  #view = { zoom: 16.8, bearing: 0, anchor: 0.6, room: 0 };
+  #view = { zoom: 16.8, bearing: 0, anchor: 0.6, room: 0, pitch: PITCH };
+  #flat = false;
   #room = 0;
   #extra = 0;
   #released = 0;
@@ -40,7 +41,7 @@ export class ReliefMap {
     this.car = car;
     this.puck = puck;
     this.onFollow = onFollow;
-    root.innerHTML = '<div class="gl"></div><div class="cover"><p>Chargement de la carte 3D…</p></div>';
+    root.innerHTML = '<div class="gl"></div><div class="cover"><p>Chargement de la carte…</p></div>';
     [this.gl, this.cover] = root.children;
   }
 
@@ -48,7 +49,7 @@ export class ReliefMap {
   open() {
     this.#opening ??= this.#create().catch((e) => {
       this.#opening = null;
-      this.cover.firstElementChild.textContent = 'Carte 3D indisponible. Vérifie la connexion.';
+      this.cover.firstElementChild.textContent = 'Carte indisponible. Vérifie la connexion.';
       throw e;
     });
     return this.#opening;
@@ -57,14 +58,14 @@ export class ReliefMap {
   async #create() {
     const { Map: MapGL } = await import('../vendor/maplibre-gl.mjs');
     const here = this.car.here ?? { lat: 48.8566, lon: 2.3522 };
-    this.#view = { zoom: reliefZoom(this.car.speed), bearing: this.car.course, anchor: this.#anchor, room: this.#room };
+    this.#settle();
     const map = new MapGL({
       container: this.gl,
       style: mapStyle(this.#night),
       center: [here.lon, here.lat],
       zoom: this.#view.zoom,
       bearing: this.#view.bearing,
-      pitch: PITCH,
+      pitch: this.#view.pitch,
       maxPitch: 70,
       attributionControl: false,
       dragRotate: false,
@@ -80,6 +81,7 @@ export class ReliefMap {
     map.on('style.load', () => {
       mapImages(map, this.#night);
       this.#ready = true;
+      this.#shape();
       this.#split = this.#trimmed = -1e9;
       this.#turnAt = null;
       this.#paintRoute(true);
@@ -101,7 +103,10 @@ export class ReliefMap {
     if (this.#active === on) return;
     this.#active = on;
     this.root.hidden = !on;
-    if (!on) return;
+    if (!on) {
+      this.puck.hide();
+      return;
+    }
     this.#seen = '';
     this.follow(true);
     this.open().then(() => this.map.resize()).catch(() => {});
@@ -120,6 +125,31 @@ export class ReliefMap {
 
   get landing() { return { x: this.#size.w / 2, y: this.#size.h * this.#anchor }; }
 
+  /** Vraie : vue de dessus. */
+  set flat(v) {
+    if (this.#flat === v) return;
+    this.#flat = v;
+    this.#shape();
+  }
+
+  /** Immeubles en volume quand la carte est inclinée, simples contours vue de dessus. */
+  #shape() {
+    if (!this.#ready) return;
+    const solid = !this.#flat || this.#view.pitch > 6;
+    if (this.map.getLayoutProperty('buildings', 'visibility') !== (solid ? 'visible' : 'none')) {
+      this.map.setLayoutProperty('buildings', 'visibility', solid ? 'visible' : 'none');
+      this.map.setLayoutProperty('footprints', 'visibility', solid ? 'none' : 'visible');
+    }
+  }
+
+  get #tilt() { return this.#flat ? 0 : PITCH; }
+  get #zoom() { return reliefZoom(this.car.speed) - (this.#flat ? 0.25 : 0); }
+
+  /** Vue voulue, tout de suite. */
+  #settle() {
+    this.#view = { zoom: this.#zoom, bearing: this.car.course, anchor: this.#anchor, room: this.#room, pitch: this.#tilt };
+  }
+
   set night(v) {
     if (this.#night === v) return;
     this.#night = v;
@@ -135,7 +165,7 @@ export class ReliefMap {
     this.onFollow(true);
     if (now || !this.map || !this.car.here) return;
     // Retour en douceur vers la voiture, puis le suivi image par image reprend.
-    this.#view = { zoom: reliefZoom(this.car.speed), bearing: this.car.course, anchor: this.#anchor, room: this.#room };
+    this.#settle();
     this.#glide = performance.now() / 1000 + 0.75;
     this.map.easeTo({ ...this.#camera(), duration: 700, essential: true });
   }
@@ -167,7 +197,7 @@ export class ReliefMap {
       center: [here.lon, here.lat],
       zoom: v.zoom + this.#extra,
       bearing: v.bearing,
-      pitch: PITCH,
+      pitch: v.pitch,
       padding: { top, bottom, left: 0, right: Math.max(0, v.room) },
     };
   }
@@ -178,11 +208,16 @@ export class ReliefMap {
     if (!this.following && car.speed > 4 && now - this.#released > 12 && !map.isMoving()) this.follow();
     if (this.following && now >= this.#glide && !this.#zooming) {
       const v = this.#view;
-      v.zoom += (reliefZoom(car.speed) - v.zoom) * (1 - Math.exp(-dt / 1.6));
+      v.zoom += (this.#zoom - v.zoom) * (1 - Math.exp(-dt / 1.6));
+      const tilt = this.#tilt;
+      if (v.pitch !== tilt) {
+        v.pitch = Math.abs(tilt - v.pitch) < 0.1 ? tilt : v.pitch + (tilt - v.pitch) * (1 - Math.exp(-dt / 0.22));
+        this.#shape();
+      }
       v.bearing = normalize(v.bearing + delta(v.bearing, car.course) * (1 - Math.exp(-dt / 0.6)));
       v.anchor += (this.#anchor - v.anchor) * (1 - Math.exp(-dt / 0.25));
       v.room += (this.#room - v.room) * (1 - Math.exp(-dt / 0.25));
-      const id = [car.here.lat.toFixed(7), car.here.lon.toFixed(7), v.zoom.toFixed(3), v.bearing.toFixed(2), v.anchor.toFixed(4), v.room.toFixed(1), this.#extra.toFixed(2)].join();
+      const id = [car.here.lat.toFixed(7), car.here.lon.toFixed(7), v.zoom.toFixed(3), v.bearing.toFixed(2), v.anchor.toFixed(4), v.room.toFixed(1), v.pitch.toFixed(2), this.#extra.toFixed(2)].join();
       if (id !== this.#seen) {
         this.#seen = id;
         map.jumpTo(this.#camera());

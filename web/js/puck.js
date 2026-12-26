@@ -1,4 +1,6 @@
-// Repère de la voiture : disque blanc, cœur bleu, flèche. Il se couche avec la carte quand elle est en 3D.
+// Repère de la voiture : un disque posé sur la route et une flèche en volume. L'ensemble se couche avec la carte en 3D.
+const ARROW = '<svg viewBox="0 0 72 72"><path d="M36 19 48.5 48.5 36 42.2 23.5 48.5z"/></svg>';
+
 export class Puck {
   #shown = null;
 
@@ -6,8 +8,9 @@ export class Puck {
     this.el = document.createElement('div');
     this.el.className = 'puck';
     this.el.hidden = true;
-    this.el.innerHTML = '<div class="turn"><i class="halo"></i><i class="disc"></i>'
-      + '<svg viewBox="0 0 72 72"><path d="M36 21.5 47 47.5 36 42 25 47.5z"/></svg></div>';
+    // Des tranches superposées donnent son épaisseur à la flèche.
+    const slices = Array.from({ length: 6 }, (_, i) => `<b style="transform:translateZ(${3 + i * 1.6}px)">${ARROW}</b>`).join('');
+    this.el.innerHTML = `<div class="turn"><i class="halo"></i><i class="disc"></i><b class="shadow">${ARROW}</b>${slices}<b class="face" style="transform:translateZ(13px)">${ARROW}</b></div>`;
     this.turn = this.el.firstElementChild;
     root.append(this.el);
   }

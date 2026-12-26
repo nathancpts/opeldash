@@ -18,11 +18,11 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 
 ### Ce qu'elle fait
 - Vitesse GPS lissée (rien à l'arrêt), limitation de la route, alerte rouge au-delà de la limite.
-- Carte Waze en direct qui suit la voiture, ou carte 3D avec les immeubles à leur vraie hauteur. Claire le jour, sombre la nuit.
-- Guidage au choix : dans Waze (avec les bouchons) ou dans Opel Dash (3D et voix, sans les bouchons).
+- Carte qui suit la voiture et tourne avec la route, en 3D (immeubles à leur vraie hauteur) ou en 2D. Claire le jour, sombre la nuit.
+- Guidage au choix : dans Opel Dash (tracé et voix, sans les bouchons) ou dans l'appli Waze (avec les bouchons).
 - Spotify (Premium) avec paroles synchronisées, prix des carburants, pluie des trois prochaines heures, trajet, altitude, roulis.
 - Fenêtre étroite à côté de Waze : la carte disparaît, le reste se range en colonne.
-- S'ouvre sans réseau, et garde les morceaux de carte 3D déjà vus.
+- S'ouvre sans réseau, et garde les morceaux de carte déjà vus.
 
 ### Relier Spotify (une seule fois)
 1. https://developer.spotify.com/dashboard › Create app.
@@ -31,9 +31,6 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 
 ### Limites connues
 - En arrière-plan (Waze en plein écran, par exemple), l'iPad met l'appli en pause : pas de vitesse ni de trajet compté.
-- La carte Waze est leur module officiel pour les sites (developers.google.com/waze/iframe). Il n'est pas prévu pour tourner avec la
-  route : il reste orienté vers le nord. La position de la voiture est calculée d'après la mise en page de ce module, mesurée le
-  26/12/2026 ; si Waze la change, `HEADER` et `FOOTER` sont à reprendre dans `web/js/map-waze.js`.
 - Le guidage intégré ne connaît pas les bouchons (Valhalla, données OpenStreetMap).
 
 ### Travailler dessus

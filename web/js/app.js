@@ -4,7 +4,6 @@ import { playBoot } from './boot.js';
 import { startDemo } from './demo.js';
 import { Home } from './home.js';
 import { ReliefMap } from './map-relief.js';
-import { WazeMap } from './map-waze.js';
 import { Model } from './model.js';
 import { Puck } from './puck.js';
 import { Sheets } from './sheets.js';
@@ -26,40 +25,16 @@ const follow = (on) => {
   model.following = on;
   model.touch();
 };
-const wazePuck = new Puck($('pucks')), reliefPuck = new Puck($('pucks'));
-const waze = new WazeMap($('waze'), model.car, wazePuck, follow);
-const relief = new ReliefMap($('relief'), model.car, reliefPuck, follow);
+const map = new ReliefMap($('relief'), model.car, new Puck($('pucks')), follow);
 
-const maps = {
-  narrow: false,
-  get current() { return model.map === 'relief' ? relief : waze; },
-  resize(w, h) {
-    this.narrow = w < 740;
-    waze.resize(w, h);
-    relief.resize(w, h);
-    this.update();
-  },
-  /** Une seule carte à la fois ; aucune dans la fenêtre étroite, où Waze est déjà à côté. */
-  update() {
-    const name = this.narrow ? '' : model.map, anchor = model.cards ? 0.48 : 0.6;
-    waze.anchor = relief.anchor = anchor;
-    waze.free = relief.free = home?.free ?? innerWidth;
-    if (name !== 'waze') wazePuck.hide();
-    if (name !== 'relief') reliefPuck.hide();
-    waze.show(name === 'waze');
-    relief.show(name === 'relief');
-  },
-};
-
-let home = null;
-home = new Home($('home'), model, maps);
+const home = new Home($('home'), model, map);
 const sheets = new Sheets($('sheets'), model, updates);
 
 function light(night) {
   document.body.classList.toggle('night', night);
   document.body.classList.toggle('day', !night);
   document.querySelector('meta[name="theme-color"]').content = night ? '#06080c' : '#eef1f5';
-  relief.night = night;
+  map.night = night;
 }
 
 let queued = false;
@@ -68,15 +43,15 @@ model.on('refresh', () => {
   queued = true;
   requestAnimationFrame(() => {
     queued = false;
-    maps.update();
     home.refresh();
-    const p = model.nav.progress;
-    relief.step = p?.step ?? null;
+    map.flat = model.settings.view === '2d';
+    map.anchor = model.cards ? 0.48 : 0.6;
+    map.step = model.nav.progress?.step ?? null;
   });
 });
 model.on('light', light);
-model.on('recenter', () => maps.current.follow());
-model.on('route', (r) => { relief.route = r; });
+model.on('recenter', () => map.follow());
+model.on('route', (r) => { map.route = r; });
 
 let stopDemo = null;
 model.on('startDemo', () => {
@@ -128,7 +103,7 @@ function frame(ms) {
   const now = ms / 1000, dt = Math.min(0.1, Math.max(0, now - last));
   last = now;
   model.car.step(performance.now() / 1000);
-  if (!maps.narrow) (model.map === 'relief' ? relief : waze).tick(performance.now() / 1000, dt);
+  map.tick(performance.now() / 1000, dt);
   home.frame(dt);
   requestAnimationFrame(frame);
 }
@@ -159,7 +134,7 @@ async function start() {
     store.remove('updated');
     const landing = () => {
       const { innerWidth: w, innerHeight: h } = window;
-      return maps.narrow ? { x: w / 2, y: h * 0.2 } : maps.current.landing;
+      return home.narrow ? { x: w / 2, y: h * 0.2 } : map.landing;
     };
     if (!store.get('welcomed')) {
       boot.remove();
@@ -176,10 +151,8 @@ async function start() {
   }
   model.start();
   document.addEventListener('visibilitychange', () => document.hidden && store.set('left', Date.now()));
-  // La 3D se prépare pendant que la carte Waze est affichée : le bouton répond ensuite tout de suite.
-  setTimeout(() => relief.open().catch(() => {}), 6000);
   if (params.has('demo')) model.emit('startDemo');
 }
 
-if (params.has('banc')) Object.assign(globalThis, { od: { model, home, sheets, waze, relief, maps, updates } });
+if (params.has('banc')) Object.assign(globalThis, { od: { model, home, sheets, map, updates } });
 start();

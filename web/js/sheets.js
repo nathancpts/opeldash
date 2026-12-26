@@ -24,7 +24,6 @@ export class Sheets {
   #name = null;
   #arg = null;
   #search = { text: '', results: [], state: 'idle', turn: 0, timer: 0 };
-  #tests = 0;
 
   constructor(root, model, updates) {
     this.root = root;
@@ -95,8 +94,8 @@ export class Sheets {
     const { places, here, settings } = this.model, { text, results, state } = this.#search, going = this.#name === 'destination';
     const via = this.root.querySelector('.via');
     if (via) {
-      via.innerHTML = `<div class="tabs"><button data-set="guidance:waze" class="${settings.guidance === 'waze' ? 'on' : ''}">Guidage Waze</button><button data-set="guidance:opel" class="${settings.guidance === 'opel' ? 'on' : ''}">Guidage Opel Dash</button></div>
-        <small>${settings.guidance === 'waze' ? 'Avec les bouchons. Waze s’ouvre en plein écran.' : 'Sur cet écran, en 3D. Sans les bouchons.'}</small>`;
+      via.innerHTML = `<div class="tabs"><button data-set="guidance:opel" class="${settings.guidance === 'opel' ? 'on' : ''}">Guidage Opel Dash</button><button data-set="guidance:waze" class="${settings.guidance === 'waze' ? 'on' : ''}">Guidage Waze</button></div>
+        <small>${settings.guidance === 'waze' ? 'Avec les bouchons. Waze s’ouvre en plein écran.' : 'Sur cet écran, avec la voix. Sans les bouchons.'}</small>`;
     }
     if (text.trim().length >= 3) {
       body.innerHTML = results.length
@@ -180,8 +179,8 @@ export class Sheets {
     const go = (attrs, dot, color, title, value) => `<button class="set" ${attrs}><span class="dot ${color}" style="flex:none">${icon(dot, 19, 2.4)}</span><span>${title}</span><span class="value cut">${safe(value)}</span>${icon('chevron-right', 20)}</button>`;
     const update = { checking: ['Recherche…', ''], ready: ['Nouvelle version prête', '<div class="chips"><button class="on" data-update>Installer</button></div>'], offline: ['Pas de connexion', '<div class="chips"><button data-check>Réessayer</button></div>'], current: ['Tu as la dernière version', '<div class="chips"><button data-check>Vérifier</button></div>'] }[u.state] ?? ['', '<div class="chips"><button data-check>Vérifier</button></div>'];
     body.innerHTML = `<h3>Conduite</h3><div class="group">
-      ${row('map', 'c-blue', 'Carte', '', pick('map', [['waze', 'Waze'], ['relief', '3D']]))}
-      ${row('route', 'c-violet', 'Guidage', s.guidance === 'waze' ? 'Avec les bouchons, dans Waze' : 'Sur cet écran, sans les bouchons', pick('guidance', [['waze', 'Waze'], ['opel', 'Opel Dash']]))}
+      ${row('map', 'c-blue', 'Vue de la carte', '', pick('view', [['3d', '3D'], ['2d', '2D']]))}
+      ${row('route', 'c-violet', 'Guidage', s.guidance === 'waze' ? 'Avec les bouchons, dans Waze' : 'Sur cet écran, sans les bouchons', pick('guidance', [['opel', 'Opel Dash'], ['waze', 'Waze']]))}
       ${row('euro', 'c-amber', 'Éviter les péages', '', toggle('avoidTolls'))}
       ${s.guidance === 'opel' ? row('volume-2', 'c-teal', 'Voix du guidage', '', toggle('voice')) : ''}
       <div class="set tall"><div><span class="dot c-green">${icon('fuel', 19, 2.4)}</span>Carburant</div><div class="chips">${Object.entries(FUELS).map(([k, v]) => `<button data-set="fuel:${k}" class="${s.fuel === k ? 'on' : ''}">${v}</button>`).join('')}</div></div></div>
@@ -198,7 +197,7 @@ export class Sheets {
       ${go('data-reset', 'refresh-cw', 'c-teal', 'Remettre le trajet à zéro', decimal(this.model.trip.kilometers) + ' km')}
       ${go('data-side', 'columns-2', 'c-blue', 'Mettre Waze à côté', '')}
       ${this.#help ? '<div class="steps"><p>1. Réglages de l’iPad › Multitâche et gestes › Apps en fenêtres.</p><p>2. Ouvre Waze, puis Opel Dash, et pose une fenêtre à gauche, l’autre à droite.</p><p>3. À moitié d’écran, Opel Dash passe tout seul en format étroit : vitesse, musique et destinations.</p></div>' : ''}</div>
-      <p class="foot">Opel Dash ${VERSION}. Carte et trafic : Waze (qui <a href="https://www.waze.com/legal/cookies" target="_blank" rel="noopener">utilise des cookies</a>). Carte 3D, itinéraires et limitations : © contributeurs OpenStreetMap, OpenFreeMap, OpenMapTiles, Valhalla (FOSSGIS). Adresses : Base adresse nationale et Photon. Météo : Open-Meteo. Carburants : data.economie.gouv.fr. Paroles : LRCLIB. <a href="licences.txt" target="_blank" rel="noopener">Licences</a></p>`;
+      <p class="foot">Opel Dash ${VERSION}. Carte, itinéraires et limitations : © contributeurs OpenStreetMap, OpenFreeMap, OpenMapTiles, Valhalla (FOSSGIS). Adresses : Base adresse nationale et Photon. Météo : Open-Meteo. Carburants : data.economie.gouv.fr. Paroles : LRCLIB. <a href="licences.txt" target="_blank" rel="noopener">Licences</a></p>`;
     for (const c of body.querySelectorAll('[data-gauge]')) drawGauge(c, null, { speed: 74, limit: 90, style: c.dataset.gauge, night, scale: 1 });
   }
 

@@ -1,4 +1,4 @@
-// Cœur de l'appli : relie le GPS, les cartes, le guidage, la musique et les réglages.
+// Cœur de l'appli : relie le GPS, la carte, le guidage, la musique et les réglages.
 import { Emitter, store } from './base.js';
 import { distance } from './geo.js';
 import { GAUGES } from './draw.js';
@@ -17,8 +17,8 @@ import { Voice } from './voice.js';
 
 /** Réglages : [valeur de départ, valeurs possibles]. Enregistrés dès qu'ils changent. */
 const SETTINGS = {
-  map: ['waze', ['waze', 'relief']],
-  guidance: ['waze', ['waze', 'opel']],
+  view: ['3d', ['3d', '2d']],
+  guidance: ['opel', ['opel', 'waze']],
   look: ['auto', ['auto', 'day', 'night']],
   gauge: ['arc', Object.keys(GAUGES)],
   fuel: ['e10', Object.keys(FUELS)],
@@ -149,9 +149,6 @@ export class Model extends Emitter {
 
   /** Position actuelle, sinon la dernière connue. */
   get here() { return this.gps.fix ?? this.#rough ?? PARIS; }
-
-  /** Pendant un guidage dans Opel Dash, c'est toujours la 3D qui s'affiche : elle porte le tracé. */
-  get map() { return this.nav.active ? 'relief' : this.settings.map; }
 
   /** Prévient l'affichage qu'il y a du nouveau. */
   touch() { this.emit('refresh'); }
@@ -285,7 +282,7 @@ export class Model extends Emitter {
     this.guide(place);
   }
 
-  /** Guidage dans Opel Dash : la carte 3D porte le tracé. */
+  /** Guidage dans Opel Dash : la carte porte le tracé. */
   guide(place) {
     this.wazeTrip = null;
     this.nav.avoidTolls = this.settings.avoidTolls;

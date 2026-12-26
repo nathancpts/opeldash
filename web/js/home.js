@@ -34,10 +34,10 @@ const html = (node, id, make) => once(node, 'html', id, () => { node.innerHTML =
 const show = (node, on) => { if (node.hidden === on) node.hidden = !on; };
 
 export class Home {
-  constructor(root, model, maps) {
+  constructor(root, model, map) {
     this.root = root;
     this.model = model;
-    this.maps = maps;
+    this.map = map;
     root.innerHTML = `
       <div class="top">
         <section class="turncard glass" hidden></section>
@@ -104,7 +104,7 @@ export class Home {
       retry: () => model.guide(model.nav.destination),
       recenter: () => model.emit('recenter'),
       swap: () => {
-        model.settings.map = model.settings.map === 'waze' ? 'relief' : 'waze';
+        model.settings.view = model.settings.view === '3d' ? '2d' : '3d';
         model.emit('recenter');
       },
       tilt: () => {
@@ -174,7 +174,8 @@ export class Home {
     this.width = w - 2 * m;
     this.size = { w, h, top, bottom, m };
     this.narrow = narrow;
-    this.maps.resize(w, h);
+    this.map.show(!narrow);
+    this.map.resize(w, h);
 
     const big = this.width >= 1080, half = big ? Math.min(212, this.width * 0.2) : 160, shoulder = big ? 70 : 50;
     this.side = this.width / 2 - half - shoulder * 0.75 - 18;
@@ -196,7 +197,7 @@ export class Home {
     const { model, narrow, width, root } = this, { w, h, top, bottom, m } = this.size, guiding = model.nav.active;
     document.body.classList.toggle('has-cards', model.cards);
     document.body.classList.toggle('has-music', model.music || this.tight);
-    this.free = w;
+    this.map.free = w;
     if (narrow) {
       const notes = root.querySelector('.notes').offsetHeight;
       const rest = h - top - bottom - 64 - (notes ? notes + 14 : 0) - (guiding ? 104 + 78 + 28 : 142 + 14) - (model.cards ? 144 : 0);
@@ -217,7 +218,7 @@ export class Home {
     root.style.setProperty('--music', high + 'px');
     this.panel.fit({ embedded: false, bare: false });
     // Panneau par-dessus la voiture (portrait) : la carte se recentre dans la partie libre.
-    if (room && w / 2 + 60 > w - room - m) this.free = w - room - m;
+    if (room && w / 2 + 60 > w - room - m) this.map.free = w - room - m;
     const above = tall - high < 84 ? room : 0;
     root.querySelector('.top').style.paddingRight = above + 'px';
     show(root.querySelector('.clock'), width - above - (guiding ? 460 : 0) > 200);
@@ -246,12 +247,12 @@ export class Home {
     this.#tunes();
     this.#help();
 
-    const relief = model.map === 'relief';
-    text(source, relief ? '© OpenStreetMap · OpenMapTiles · OpenFreeMap' : 'Carte et trafic : Waze');
+    text(source, '© OpenStreetMap · OpenMapTiles · OpenFreeMap');
     show(back, !model.following);
-    show(swap, !model.nav.active);
-    html(swap, String(relief), () => (relief ? icon('cars', 28) : '3D'));
-    swap.setAttribute('aria-label', relief ? 'Carte du trafic en direct' : 'Carte en 3D');
+    // Le bouton annonce la vue qu'il va donner.
+    const flat = model.settings.view === '2d';
+    text(swap, flat ? '3D' : '2D');
+    swap.setAttribute('aria-label', flat ? 'Vue en 3D' : 'Vue de dessus');
 
     show(cards, model.cards);
     if (model.cards) this.cards.update(model);

@@ -43,15 +43,6 @@ const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
 /** Lettres de la boussole en français. */
 export const compass = (d) => POINTS[Math.round(normalize(d) / 45) % 8];
 
-/** Position sur le monde entier entre 0 et 1, en projection Mercator (0, 0 = coin nord-ouest). */
-export function fraction(c) {
-  const s = clamp(Math.sin(c.lat * RAD), -0.9999, 0.9999);
-  return { x: (c.lon + 180) / 360, y: 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI) };
-}
-
-export const metersPerPixel = (lat, zoom, tile = 256) =>
-  (2 * Math.PI * 6378137 * Math.cos(lat * RAD)) / (tile * 2 ** zoom);
-
 /** Tracé d'un itinéraire, avec la distance cumulée à chaque point. */
 export class RouteLine {
   constructor(raw) {

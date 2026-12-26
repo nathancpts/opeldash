@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Opel Dash",
   "short_name": "Opel Dash",
-  "description": "Tableau de bord de voiture pour iPad : vitesse, limitations, carte Waze, guidage et musique.",
+  "description": "Tableau de bord de voiture pour iPad : vitesse, limitations, carte 3D, guidage et musique.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",

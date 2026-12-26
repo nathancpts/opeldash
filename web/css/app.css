@@ -70,16 +70,6 @@ i { font-style: normal; }
 /* ------------------------------------------------------------ Carte */
 #app, #map, .layer { position: absolute; inset: 0; overflow: hidden; }
 #map { background: var(--ground); transition: background .6s; }
-#waze .frames { position: absolute; inset: 0; transition: filter .6s; }
-#waze iframe { position: absolute; left: 0; width: 100%; border: 0; background: var(--ground); transition: opacity .7s ease-in-out; }
-#waze iframe.leaving { opacity: 0; }
-/* La nuit, la carte de Waze s'assombrit et les bouchons gardent leurs couleurs. */
-.night #waze .frames { filter: invert(1) hue-rotate(180deg) saturate(.6) brightness(1.2) contrast(.84); }
-.night #waze iframe { background: #f9f7f0; }
-#waze .shade { position: absolute; inset: 0; background: #05081a; opacity: 0; transition: opacity .6s; pointer-events: none; }
-.night #waze .shade { opacity: .12; }
-#waze .touch { position: absolute; inset: 0; touch-action: none; }
-#waze.free .touch { pointer-events: none; }
 .cover { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 12% 12%; background: var(--ground); color: var(--soft); font-size: 17px; text-align: center; transition: opacity .7s; pointer-events: none; }
 .cover.off { opacity: 0; }
 #relief .gl { position: absolute; inset: 0; }
@@ -92,10 +82,15 @@ i { font-style: normal; }
 .day .veil { background: linear-gradient(rgb(30 38 54 / .55), rgb(30 38 54 / 0)); }
 
 .puck { position: absolute; left: -36px; top: -36px; width: 72px; height: 72px; will-change: transform; }
-.puck .turn, .puck .turn > * { position: absolute; inset: 0; border-radius: 50%; }
-.puck .halo { background: rgb(47 123 255 / .24); animation: breathe 1.8s ease-in-out infinite alternate; }
-.puck .turn > .disc { inset: 9px; border: 4.5px solid #fff; background: linear-gradient(160deg, #5ca8ff, #2166ff); box-shadow: 0 5px 14px rgb(0 0 0 / .38); }
-.puck svg { fill: #fff; stroke: #fff; stroke-width: 2.4; stroke-linejoin: round; }
+.puck .turn { position: absolute; inset: 0; transform-style: preserve-3d; }
+.puck .turn > * { position: absolute; inset: 0; }
+.puck i { border-radius: 50%; }
+.puck .halo { background: rgb(47 123 255 / .26); animation: breathe 1.8s ease-in-out infinite alternate; }
+.puck .turn > .disc { inset: 9px; border: 4px solid #fff; background: radial-gradient(circle at 50% 30%, #6db4ff, #2166ff 70%); box-shadow: 0 5px 14px rgb(0 0 0 / .42); }
+.puck svg { width: 100%; height: 100%; fill: #a9c4f2; stroke: #a9c4f2; stroke-width: 2.6; stroke-linejoin: round; }
+.puck .face svg { fill: #fff; stroke: #fff; }
+.puck .shadow { filter: blur(2.5px); opacity: .5; }
+.puck .shadow svg { fill: #06245e; stroke: #06245e; }
 @keyframes breathe { from { transform: scale(.82); } to { transform: scale(1.14); } }
 
 /* ------------------------------------------------------------ Accueil */

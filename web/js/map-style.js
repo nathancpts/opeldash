@@ -1,21 +1,21 @@
-// Dessin de la carte en relief : tuiles libres OpenFreeMap (données OpenStreetMap, schéma OpenMapTiles), sans clé.
+// Dessin de la carte : tuiles libres OpenFreeMap (données OpenStreetMap, schéma OpenMapTiles), sans clé.
 // Claire le jour, bleu nuit la nuit, immeubles à leur vraie hauteur, panneaux de routes à la française.
 
 const DAY = {
-  land: '#eef0f3', town: '#e9ecf0', grass: '#d8ebd4', wood: '#c9e2c5', park: '#cfe8c9', sand: '#efe6d2', pitch: '#cde5c6',
-  water: '#a6d2f2', river: '#a6d2f2', waterText: '#3f7fae',
-  motorway: ['#ffc46b', '#e3973a'], trunk: ['#ffd892', '#e5b25c'], primary: ['#ffffff', '#c9ced8'],
-  second: ['#ffffff', '#d2d7df'], minor: ['#ffffff', '#dadee5'], path: '#d3d8e0', rail: '#c3c9d3', tunnel: '#dfe3e9',
-  build: ['#e9ecf1', '#f8f9fc'], text: '#3a4351', soft: '#66707f', halo: '#ffffff', green: '#3c7d4a', arrow: '#9aa3b1',
-  route: ['#2f7bff', '#1756d6'], glow: '#2f7bff', sky: ['#bcd8f3', '#e8f0f8', '#eef1f5'], light: 0.24,
+  land: '#e6eaf0', town: '#e2e6ed', grass: '#d3ead0', wood: '#c0dfbd', park: '#c6e6c1', sand: '#efe6d2', pitch: '#bfe0ba',
+  water: '#9fd0f5', river: '#9fd0f5', waterText: '#2f75a8',
+  motorway: ['#ffb84d', '#e08a1e'], trunk: ['#ffd07a', '#e0a545'], primary: ['#ffffff', '#b9c1cd'],
+  second: ['#ffffff', '#c5ccd7'], minor: ['#ffffff', '#cfd5de'], path: '#cdd3dc', rail: '#b4bcc9', tunnel: '#d6dbe3',
+  build: ['#eef1f6', '#ffffff'], print: ['#d9dee7', '#c5ccd8'], text: '#2c3442', soft: '#5d6776', halo: '#ffffff', green: '#2f7a40', arrow: '#8b95a5',
+  route: ['#2f7bff', '#1756d6'], glow: '#2f7bff', road: null, sky: ['#a9cff2', '#e4eef8', '#e6eaf0'], light: 0.27,
 };
 const NIGHT = {
-  land: '#0e131c', town: '#101621', grass: '#10231c', wood: '#0f261d', park: '#11281e', sand: '#1a1b1e', pitch: '#133024',
-  water: '#0d2338', river: '#0f2a44', waterText: '#5e9bca',
-  motorway: ['#86a9ea', '#2c4169'], trunk: ['#7295d6', '#283a5a'], primary: ['#6382bb', '#22304a'],
-  second: ['#506a98', '#1c2738'], minor: ['#3f5273', '#18212f'], path: '#263143', rail: '#2a3446', tunnel: '#1f2a3b',
-  build: ['#18202e', '#33425a'], text: '#d6e0ef', soft: '#95a3b8', halo: '#0a0e15', green: '#7fd3a0', arrow: '#8fa1bd',
-  route: ['#4b9bff', '#1b4fb5'], glow: '#4b9bff', sky: ['#070a11', '#141d2c', '#0e131c'], light: 0.28,
+  land: '#0a0f18', town: '#0c121d', grass: '#0e241c', wood: '#0d2a1e', park: '#0f2f22', sand: '#17181c', pitch: '#123527',
+  water: '#0b2a47', river: '#0e3252', waterText: '#69b1ea',
+  motorway: ['#ffb45c', '#5f3f17'], trunk: ['#e6b877', '#4f3b1e'], primary: ['#86a6e8', '#1f2f52'],
+  second: ['#6480bb', '#1a2740'], minor: ['#475d8a', '#141d30'], path: '#263143', rail: '#26324a', tunnel: '#1c2740',
+  build: ['#141d2d', '#30425f'], print: ['#172134', '#22304a'], text: '#dfe8f6', soft: '#93a4bf', halo: '#080c14', green: '#7fe0a8', arrow: '#a9bce0',
+  route: ['#56a5ff', '#1d57c9'], glow: '#4b9bff', road: '#4f7fe0', sky: ['#05070d', '#152238', '#0a0f18'], light: 0.34,
 };
 
 const TILES = 'https://tiles.openfreemap.org/';
@@ -87,6 +87,8 @@ export function mapStyle(night) {
 
       ...ROADS.map(([id, f, w, , min]) => line('tunnel-' + id, ['all', f, TUNNEL], c.tunnel, wide(w), { minzoom: min }, { 'line-dasharray': [1.6, 0.8] }, 'butt')),
       line('rail', ['all', inClass('rail', 'transit'), solid], c.rail, wide(1.3), { minzoom: 13 }),
+      // La nuit, les grands axes rayonnent un peu : on lit la ville d'un coup d'œil.
+      ...(c.road ? [line('aura', ['all', inClass('primary', 'trunk', 'motorway', 'secondary'), solid], c.road, wide(20, 3), { minzoom: 11 }, { 'line-blur': wide(16, 2), 'line-opacity': 0.26 })] : []),
       ...ROADS.map(([id, f, w, color, min]) => line('casing-' + id, ['all', f, solid], c[color][1], wide(w * 1.28 + 0.5), { minzoom: min })),
       ...ROADS.map(([id, f, w, color, min]) => line('road-' + id, ['all', f, solid], c[color][0], wide(w), { minzoom: min })),
       {
@@ -106,13 +108,17 @@ export function mapStyle(night) {
       { id: 'turn-head', type: 'symbol', source: 'turn', filter: ['==', ['geometry-type'], 'Point'], layout: { 'icon-image': 'head', 'icon-size': ['interpolate', ['exponential', 1.75], ['zoom'], 14, 0.28, 17, 0.95, 19, 2.4], 'icon-rotate': ['get', 'bearing'], 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true } },
 
       {
+        id: 'footprints', type: 'fill', ...src('building', { minzoom: 14 }), layout: { visibility: 'none' },
+        paint: { 'fill-color': c.print[0], 'fill-outline-color': c.print[1] },
+      },
+      {
         id: 'buildings', type: 'fill-extrusion', ...src('building', { minzoom: 14 }),
         filter: ['!=', ['get', 'hide_3d'], true],
         paint: {
           'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 8], 4, c.build[0], 60, c.build[1]],
           'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14, 0, 14.8, ['coalesce', ['get', 'render_height'], 8]],
           'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'], 14, 0, 14.8, ['coalesce', ['get', 'render_min_height'], 0]],
-          'fill-extrusion-opacity': night ? 0.82 : 0.86,
+          'fill-extrusion-opacity': night ? 0.8 : 0.88,
           'fill-extrusion-vertical-gradient': true,
         },
       },
@@ -127,9 +133,9 @@ export function mapStyle(night) {
         'text-field': ['get', 'ref'], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'symbol-placement': 'line', 'symbol-spacing': 420,
         'text-rotation-alignment': 'viewport', 'icon-rotation-alignment': 'viewport', 'icon-text-fit': 'both', 'icon-text-fit-padding': [2, 5, 2, 5],
         // Autoroutes et nationales sur fond rouge, départementales sur fond jaune, routes européennes sur fond vert.
-        'icon-image': ['match', ['slice', ['get', 'ref'], 0, 1], ['A', 'N'], 'shield-red', 'D', 'shield-yellow', 'E', 'shield-green', 'M', 'shield-blue', 'shield-white'],
+        'icon-image': ['match', ['slice', ['get', 'ref'], 0, 1], ['A', 'N'], 'shield-red', 'D', 'shield-yellow', 'E', 'shield-green', 'shield-blue'],
       }, { 'text-color': ['match', ['slice', ['get', 'ref'], 0, 1], ['A', 'N', 'E', 'M'], '#ffffff', '#1b1f27'], 'text-halo-width': 0 },
-      { minzoom: 10, filter: ['all', ['has', 'ref'], ['<=', ['coalesce', ['get', 'ref_length'], 9], 6]] }),
+      { minzoom: 10, filter: ['all', ['has', 'ref'], ['<=', ['coalesce', ['get', 'ref_length'], 9], 6], ['match', ['slice', ['get', 'ref'], 0, 1], ['A', 'N', 'D', 'E', 'M'], true, false]] }),
       { id: 'spot', type: 'circle', ...src('poi', { minzoom: 15.5 }), filter: ['all', inClass(...LANDMARKS), ['has', 'name'], ['<=', ['coalesce', ['get', 'rank'], 99], 18]], paint: { 'circle-radius': 4.5, 'circle-color': ['match', ['get', 'class'], 'fuel', '#1fb864', 'hospital', '#ff3b30', 'park', c.green, '#7a6cf0'], 'circle-stroke-color': c.halo, 'circle-stroke-width': 1.8 } },
       label('spot-name', 'poi', { 'text-field': NAME, 'text-size': 13, 'text-anchor': 'top', 'text-offset': [0, 0.6], 'symbol-sort-key': ['coalesce', ['get', 'rank'], 99] }, {}, { minzoom: 15.5, filter: ['all', inClass(...LANDMARKS), ['has', 'name'], ['<=', ['coalesce', ['get', 'rank'], 99], 18]] }),
       label('park-name', 'park', { 'text-field': NAME, 'text-size': 13.5 }, { 'text-color': c.green }, { minzoom: 13, filter: ['has', 'name'] }),
@@ -169,7 +175,6 @@ export function mapImages(map, night) {
   add('shield-yellow', shield('#ffd21f', '#1b1f27'), stretch);
   add('shield-green', shield('#0f8a4b', '#ffffff'), stretch);
   add('shield-blue', shield('#1f5fd0', '#ffffff'), stretch);
-  add('shield-white', shield('#ffffff', '#1b1f27'), stretch);
   add('oneway', draw(26, 14, (c) => {
     c.strokeStyle = night ? NIGHT.arrow : DAY.arrow;
     c.lineWidth = 2.6;
