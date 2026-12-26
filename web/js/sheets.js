@@ -111,6 +111,7 @@ export class Sheets {
     if (name === 'destination' && !back) this.#stop = !!arg?.stop; else if (!again) this.#stop = false;
     this.#help = this.#packed = false;
     document.body.classList.add('sheeted');
+    this.model.touch();
     const title = {
       destination: this.#stop ? 'Ajouter un arrêt' : 'Où va-t-on ?', address: arg?.pick ? { from: 'D’où pars-tu ?', to: 'Où vas-tu ?' }[arg.pick] ?? 'Quelle étape ?' : arg?.id in SLOTS ? `Adresse : ${SLOTS[arg.id].title}` : arg?.id ? 'Changer l’adresse' : 'Ajouter une adresse',
       keep: arg?.id ? 'Modifier l’adresse' : 'Enregistrer cette adresse', place: arg?.label ?? arg?.name, fuel: 'Énergie', garage: arg?.first ? 'Quelle est ta voiture ?' : 'Ta voiture', settings: 'Réglages',
@@ -161,6 +162,7 @@ export class Sheets {
     this.#name = null;
     this.#unmap();
     document.body.classList.remove('sheeted');
+    this.model.touch();
     document.activeElement?.blur?.();
     const old = [...this.root.children], [scrim, sheet] = old;
     for (const n of old) n.classList.add('leaving-sheet');

@@ -16,7 +16,7 @@ html { font-size: 10px; }
 }
 body {
   --ink: 255 255 255; --soft: rgb(214 225 247 / .72); --faint: rgb(200 215 245 / .17); --well: rgb(186 206 250 / .11);
-  --panel: rgb(12 16 27 / .66); --sheet: rgb(17 21 33 / .90); --keys-bg: rgb(17 21 33 / .98); --sheen: rgb(255 255 255 / .13); --on-ink: #0a0e17;
+  --panel: rgb(12 16 27 / .66); --sheet: rgb(17 21 33 / .90); --keys-bg: rgb(17 21 33); --sheen: rgb(255 255 255 / .13); --on-ink: #0a0e17;
   --edge: rgb(255 255 255 / .52); --edge-low: rgb(255 255 255 / .06); --drop: rgb(0 0 0 / .55);
   --go: linear-gradient(140deg, #41cdff, #3a7dff 52%, #7b5cff); --blue: #7cbcff; --green: #63e6a0; --red: #ff7a6b; --amber: #ffc857; --indigo: #a9a7ff;
   --spotify: #1ed760; --alarm: #ff453a; --ground: #0a0f18; --turn: #5cc8ff;
@@ -24,7 +24,7 @@ body {
 body.day {
   color-scheme: light;
   --ink: 12 18 32; --soft: rgb(28 40 68 / .70); --faint: rgb(28 40 68 / .14); --well: rgb(38 60 116 / .075);
-  --panel: rgb(255 255 255 / .74); --sheet: rgb(247 249 253 / .93); --keys-bg: rgb(240 243 249 / .98); --sheen: rgb(255 255 255 / .75); --on-ink: #fff;
+  --panel: rgb(255 255 255 / .74); --sheet: rgb(247 249 253 / .93); --keys-bg: rgb(240 243 249); --sheen: rgb(255 255 255 / .75); --on-ink: #fff;
   --edge: rgb(255 255 255 / 1); --edge-low: rgb(255 255 255 / .4); --drop: rgb(38 52 86 / .26);
   --go: linear-gradient(140deg, #22b6f7, #2a6cff 52%, #6b49f6); --blue: #1f6bff; --green: #0c8f49; --red: #e02d22; --amber: #b36b00; --indigo: #5e5ce6;
   --spotify: #1db954; --alarm: #f0281d; --ground: #e6eaf0; --turn: #1f6bff;
@@ -129,9 +129,9 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 /* ------------------------------------------------------------ Haut de l'écran */
 #home { isolation: isolate; position: absolute; inset: 0; padding: var(--top) var(--m) var(--bottom); display: flex; flex-direction: column; pointer-events: none; transition: opacity .5s; }
 #home > *, .top > *, .mapbar > * { pointer-events: auto; }
-.top, .mapbar, .notes, .space, .dock { pointer-events: none !important; }
+#home > .top, #home > .mapbar, #home > .notes, #home > .space, #home > .dock { pointer-events: none !important; }
 .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 1.4rem; }
-.space { flex: 1; }
+#home > .space { flex: 1; }
 
 .clock { flex: none; margin-left: auto; height: 6.8rem; border-radius: 3.4rem; padding: 0 .9rem 0 2.6rem; display: flex; align-items: center; gap: 1.6rem; }
 .clock .time { font-size: 3.4rem; }
@@ -402,7 +402,7 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .close { flex: none; align-self: flex-start; width: 5rem; height: 5rem; border-radius: 50%; background: var(--well); display: grid; place-items: center; color: rgb(var(--ink)); }
 /* En hauteur : une console sur toute la largeur. Le lecteur reste à gauche, les paroles et les listes défilent à droite. */
 .desk .dest, .desk .tunes { display: none; }
-.desk .dock { grid-template-columns: 1fr; grid-template-areas: "speed"; margin-bottom: calc(var(--music) + 1.4rem); }
+.desk .dock { grid-template-columns: 1fr; grid-template-areas: "speed"; margin-bottom: calc(var(--music) + 1.4rem + var(--lift, 0px)); }
 .desk .music { left: var(--m); width: auto; bottom: var(--bottom); padding: 2rem 2.2rem 0 2.2rem; display: grid; grid-template-columns: 31rem minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 2.6rem; }
 .desk .bar1 { grid-column: 2; }
 .desk .panel { grid-column: 2; margin: 1.2rem -2.2rem 0 0; padding: 0 2.2rem 0 0; }
@@ -546,15 +546,16 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .keys { position: absolute; z-index: 7; left: 0; right: 0; bottom: 0; padding: 1.4rem max(1.4rem, calc(50% - 56rem)) max(1.4rem, calc(env(safe-area-inset-bottom) + .2rem)); display: grid; gap: .7rem; touch-action: none; border-radius: 3.6rem 3.6rem 0 0; background: linear-gradient(180deg, var(--sheen), transparent 8rem), var(--keys-bg); box-shadow: 0 -1.6rem 5rem -1rem rgb(0 0 0 / .5), inset 0 1.3px 0 var(--edge-low); animation: keys .4s var(--ease); }
 @keyframes keys { from { transform: translateY(60%); opacity: 0; } }
 .keys .row { display: flex; gap: .7rem; }
-.keys button { flex: 1 1 0; min-width: 0; height: 5.4rem; border-radius: 1.5rem; display: grid; place-items: center; background: var(--well); font-size: 2.6rem; font-weight: 500; transition: background .18s, transform .18s; }
+.keys button { flex: 1 1 0; min-width: 0; height: 5.4rem; border-radius: 1.5rem; display: grid; place-items: center; background: var(--well); font-size: 2.6rem; font-weight: 500; touch-action: none; transition: background .18s, color .18s, transform .18s; }
 .keys button:active { opacity: 1; }
 .keys .dim { height: 4.8rem; font-size: 2.2rem; color: var(--soft); }
 .keys .fn { flex-grow: 1.45; background: var(--faint); font-size: 1.9rem; font-weight: 600; }
 .keys .on { background: rgb(var(--ink)); color: var(--on-ink); }
-.keys .space { flex-grow: 5; font-size: 1.7rem; color: var(--soft); }
+.keys .spacebar { flex-grow: 5; font-size: 1.7rem; color: var(--soft); }
 .keys .enter { flex-grow: 2.6; background: #2a6cff; color: #fff; font-size: 2rem; font-weight: 650; }
 .keys .down { transform: scale(1.1); background: rgb(var(--ink)); color: var(--on-ink); transition: none; }
-.keys .space.down, .keys .enter.down, .keys .fn.down { transform: scale(1.03); }
+.keys .spacebar.down, .keys .enter.down, .keys .fn.down { transform: scale(1.03); }
+.compact .keys .enter { flex-grow: 3.1; font-size: 1.6rem; }
 .stacked .keys button { height: 6rem; }
 .stacked .keys .dim { height: 5.2rem; }
 /* Pendant la saisie, la feuille ouverte se range au-dessus du clavier et garde l'essentiel. */
@@ -562,9 +563,20 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .typing .sheet.settings { height: calc(100% - var(--top) - var(--keys) - 1.4rem); }
 .typing:not(.stacked) .sheet.destination header, .typing:not(.stacked) .sheet.address header { display: none; }
 .typing:not(.stacked) .sheet.destination .field, .typing:not(.stacked) .sheet.address .field { margin-top: 1.6rem; }
-.typing .music { bottom: calc(var(--keys) + 1.4rem) !important; }
-.typing .music .mini { display: none; }
-.typing .music .panel { margin-top: 1rem; }
+/* Écran couché en taille « Géante » : la place manque, les résultats passent avant le reste. */
+@media (orientation: landscape) {
+  .stacked.typing .sheet.destination header, .stacked.typing .sheet.address header, .stacked.typing .sheet.destination .via { display: none; }
+  .stacked.typing .sheet.destination .field, .stacked.typing .sheet.address .field { margin-top: 1.6rem; }
+  .stacked.typing .keys button { height: 5rem; }
+  .stacked.typing .keys .dim { height: 4.4rem; }
+}
+/* On cherche un titre : la musique monte au-dessus du clavier. Place comptée : elle y reste seule. */
+.seeking .music { bottom: calc(var(--bottom) + var(--lift, 0px)); }
+.seeking .music .mini { display: none; }
+.seeking .mapbar .left { display: flex; align-items: center; }
+.seeking .music .panel { margin-top: 1rem; }
+.alone #home > :not(.music) { display: none !important; }
+.alone.compact .music { flex: none; height: var(--music); }
 
 /* ------------------------------------------------------------ Feuilles : destination, essence, réglages */
 #sheets { position: absolute; inset: 0; pointer-events: none; }
@@ -765,7 +777,7 @@ input[type="search"]::-webkit-search-cancel-button { display: none; -webkit-appe
 .stacked .settings .body, .compact .settings .body { padding-left: 2rem; }
 
 /* ------------------------------------------------------------ Fenêtre étroite, à côté de Waze */
-.compact #map > .layer, .compact #pucks, .compact .mapbar, .compact .space, .compact .tunes { display: none; }
+.compact #map > .layer, .compact #pucks, .compact .mapbar, .compact #home > .space, .compact .tunes { display: none; }
 .compact #map { background: var(--ground); }
 .compact { --ground: #07090e; }
 .compact.day { --ground: #eef1f5; }
@@ -790,7 +802,7 @@ input[type="search"]::-webkit-search-cancel-button { display: none; -webkit-appe
 .compact .music .transport button { height: 5.4rem; }
 .compact .music .transport .main { width: 5.4rem; min-width: 5.4rem; }
 .compact .lyrics p { font-size: 2.4rem; padding: .7rem 0; }
-.compact .music.bare .bar1, .compact .music.bare .panel { display: none !important; }
+.compact .music.bare .bar1, .compact .music.bare .panel, .compact .music.bare .mini { display: none !important; }
 .compact .music.bare .now { display: block; margin-top: 0; }
 .compact .music.bare { padding-bottom: 1.2rem; }
 .compact .via { flex-wrap: wrap; } .compact .via .tabs { flex: 1 1 100%; } .compact .plan1 { flex: 1; justify-content: center; }

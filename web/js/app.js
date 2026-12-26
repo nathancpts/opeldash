@@ -34,15 +34,29 @@ model.around = (p) => map.roads(p);
 const home = new Home($('home'), model, map);
 const sheets = new Sheets($('sheets'), model, updates);
 
+/** Le champ où l'on écrit se place au milieu de ce que le clavier laisse voir. */
+function reveal(field) {
+  let box = field?.parentElement;
+  while (box && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+  if (!box) return;
+  const f = field.getBoundingClientRect(), b = box.getBoundingClientRect();
+  box.scrollTop += (f.top + f.bottom - b.top - b.bottom) / 2;
+}
+
 // Clavier de l'appli : seulement au doigt. Avec un vrai clavier ou une souris, il ne servirait à rien.
 const finger = matchMedia('(pointer: coarse)');
 const keys = new Keyboard($('app'), {
   use: () => finger.matches && model.settings.keys === 'dash',
   changed(height) {
-    home.keys = height;
-    if (home.size) home.layout();
-    if (height) requestAnimationFrame(() => keys.field?.scrollIntoView({ block: 'nearest' }));
+    // Musique : son panneau monte au-dessus du clavier et l'accueil lui fait de la place. Derrière une feuille, rien ne bouge.
+    const high = keys.field?.closest('.music') ? height : 0;
+    if (high !== home.keys) {
+      home.keys = high;
+      if (home.size) home.layout();
+    }
+    if (height) requestAnimationFrame(() => reveal(keys.field));
   },
+  say: (text) => model.say(text),
 });
 const guard = new ScreenGuard({ standalone, changed: () => home.size && home.layout() });
 setInterval(() => guard.check(), 1000);

@@ -27,7 +27,7 @@ const UP = { y: -46, s: 0.94 }, LEFT = { x: -70, s: 0.96 }, SMALL = { s: 0.5 };
 const split = (value) => value.replace(/^([\d,]+) (\D+)$/, '$1<small>$2</small>');
 
 export class Home {
-  /** Hauteur du clavier ouvert, en pixels. */
+  /** Hauteur du clavier quand on cherche une musique, en pixels. */
   keys = 0;
 
   constructor(root, model, map) {
@@ -232,6 +232,11 @@ export class Home {
     const { model, narrow, root, keys } = this, { w, h, top, m, unit } = this.size, cruise = this.cruise.open, low = document.body.classList.contains('stacked'), lead = cruise && !low ? CRUISE * unit : 0, width = this.width - lead, bottom = Math.max(this.size.bottom, keys ? keys + 1.4 * unit : 0), guiding = model.nav.active;
     document.body.classList.toggle('has-cards', model.cards);
     document.body.classList.toggle('has-music', model.music);
+    // On cherche un titre et la place est comptée : la musique garde tout ce qui dépasse du clavier, le reste revient après.
+    const free = h - top - bottom, alone = !!keys && model.music && (narrow || (low && free < 74 * unit));
+    document.body.classList.toggle('seeking', !!keys && model.music);
+    document.body.classList.toggle('alone', alone);
+    root.style.setProperty('--lift', keys ? bottom - this.size.bottom + 'px' : '0px');
     document.body.classList.toggle('cruising', cruise);
     root.style.paddingLeft = lead ? lead + m + 'px' : '';
     root.style.setProperty('--lead', lead + 'px');
@@ -243,10 +248,11 @@ export class Home {
       // Le compteur se fait plus petit pour laisser au moins le lecteur de musique entier.
       const scale = Math.min(1.16, width / (41.2 * unit), (h * 0.3) / (20.8 * unit), Math.max(0.6, (rest - 19 * unit) / (20.8 * unit)));
       document.body.style.setProperty('--scale', scale.toFixed(3));
-      this.panel.fit({ embedded: true, bare: rest - 2.8 * unit - 20.8 * unit * scale < 27 * unit });
+      this.panel.fit({ embedded: true, bare: !alone && rest - 2.8 * unit - 20.8 * unit * scale < 27 * unit });
       root.querySelector('.top').style.paddingRight = '';
-      root.style.setProperty('--music', 'auto');
-      show(root.querySelector('.clock'), true);
+      root.style.setProperty('--music', alone ? free + 'px' : 'auto');
+      this.timed = true;
+      show(this.$.clock, true);
       return;
     }
     const stacked = document.body.classList.contains('stacked'), gap = 1.4 * unit;
@@ -259,7 +265,7 @@ export class Home {
     root.style.paddingBottom = rest ? rest + gap + 'px' : '';
     root.style.setProperty('--cruise-h', rest + 'px');
     root.style.setProperty('--dock', dock + 'px');
-    const room = pane ? 43 * unit + gap : 0, high = pane ? h - top - bottom : Math.min(47 * unit, h - top - bottom - 44 * unit);
+    const room = pane ? 43 * unit + gap : 0, high = pane || alone ? free : Math.min(47 * unit, free - (keys ? (guiding ? 44.5 : 38.5) : 44) * unit);
     root.style.setProperty('--music', high + 'px');
     this.map.frame = { top: top + (guiding ? 17 : 9) * unit, bottom: bottom + dock + (desk ? high + gap : 0) + rest + 4 * unit };
     this.$.dock.style.paddingRight = pane ? room + 'px' : '';
@@ -269,7 +275,8 @@ export class Home {
     const above = room, spare = width - above - (guiding ? 47.4 * unit : 0), clock = spare > 22 * unit;
     this.$.clock.classList.toggle('tight', spare < 33.5 * unit);
     root.querySelector('.top').style.paddingRight = above + 'px';
-    show(root.querySelector('.clock'), clock);
+    this.timed = clock;
+    show(this.$.clock, clock && !this.#covered());
     show(this.$.find, (desk || !!rest) && !guiding);
     show(this.$.brief, (desk || !!rest) && guiding);
     this.desk = desk;
@@ -294,6 +301,7 @@ export class Home {
     show(this.toast, !!model.notice && front);
     if (model.notice) for (const n of [note, this.toast]) text(n, model.notice);
     show(demo, !!model.demo);
+    this.#aside();
     this.#clock();
     this.#speed();
     this.#turncard();
@@ -385,6 +393,19 @@ export class Home {
   frame(dt) {
     if (this.model.cards) this.cards.frame(this.model, dt);
     this.cruise.frame(dt, this.map.tone);
+  }
+
+  /** Une feuille ouverte au milieu de l'écran cache-t-elle une partie de l'heure ? */
+  #covered() {
+    const sheet = !this.narrow && document.body.classList.contains('sheeted') && document.querySelector('#sheets .sheet:not(.leaving-sheet)');
+    return !!sheet && sheet.offsetLeft + sheet.offsetWidth > this.size.w - this.size.m - 33 * this.size.unit;
+  }
+
+  /** Dans ce cas, tout le bloc s'efface en attendant : une moitié d'heure ne sert à rien. */
+  #aside() {
+    const { clock } = this.$, on = this.timed !== false && !this.#covered(), back = on && clock.hidden;
+    present(clock, on, UP);
+    if (back) arrive(clock, UP, { time: 0.45, bounce: 0.1 });
   }
 
   #clock() {

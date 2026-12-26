@@ -951,3 +951,37 @@ test('stations : l’enseigne vient d’OpenStreetMap, et n’est demandée qu�
   assert.equal(await nameStations([{ id: 'x1', lat: 48, lon: 2 }], ask), true);
   assert.equal(asked, 1);
 });
+
+test('clavier : écrire, effacer, et toujours une touche sous le doigt', async () => {
+  const { nearest, typed } = await import('../web/js/keyboard.js');
+  let value = '', at = 0;
+  for (const k of '51 rue de la gare') [value, at] = typed(value, at, at, k);
+  assert.deepEqual([value, at], ['51 rue de la gare', 17]);
+  assert.deepEqual(typed('51rue', 2, 2, ' '), ['51 rue', 3], 'au milieu du texte');
+  assert.deepEqual(typed('Maison', 0, 6, 'T'), ['T', 1], 'le texte choisi est remplacé');
+  assert.deepEqual(typed('ab', 1, 1, 'back'), ['b', 0]);
+  assert.deepEqual(typed('ab', 0, 0, 'back'), ['ab', 0]);
+  assert.deepEqual(typed('abc', 3, 3, 'd', 3), ['abc', 3], 'pas plus long que permis');
+  const row = [{ left: 0, right: 100, top: 0, bottom: 50 }, { left: 107, right: 207, top: 0, bottom: 50 }, { left: 0, right: 207, top: 57, bottom: 107 }];
+  assert.equal(nearest(row, 50, 25), 0);
+  assert.equal(nearest(row, 102, 25), 0, 'entre deux touches : la plus proche');
+  assert.equal(nearest(row, 105, 25), 1);
+  assert.equal(nearest(row, 50, 55), 2);
+  assert.equal(nearest(row, 400, 25), -1, 'trop loin : rien');
+});
+
+test('clavier : aucune touche n’hérite d’un style qui la rend muette', async () => {
+  // La touche espace s'appelait `space`, comme le vide de l'accueil : une règle prévue pour lui empêchait de la toucher.
+  const { readFile } = await import('node:fs/promises'), css = (await readFile(new URL('../web/css/app.css', import.meta.url), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
+  const code = await readFile(new URL('../web/js/keyboard.js', import.meta.url), 'utf8');
+  const names = new Set(['keys', 'row', 'down', 'on', ...[...code.matchAll(/key\([^)]*?'((?:abc|dim|fn|enter|spacebar|space)[a-z ]*)'/g)].flatMap((m) => m[1].split(' '))]);
+  for (const n of ['abc', 'dim', 'fn', 'enter', 'spacebar']) assert.ok(names.has(n), n);
+  for (const [, list, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!/pointer-events:\s*none|display:\s*none|visibility:\s*hidden/.test(body)) continue;
+    for (const s of list.split(',').map((t) => t.trim())) {
+      const last = s.split(/[\s>+~]+/).pop();
+      if (/#home|\.keys|::/.test(s)) continue;
+      for (const n of names) assert.ok(!new RegExp(`\\.${n}(?![\\w-])`).test(last), `« ${s} » toucherait une touche du clavier`);
+    }
+  }
+});
