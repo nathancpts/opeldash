@@ -101,6 +101,8 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .puck i { border-radius: 50%; }
 .puck .halo { background: rgb(47 123 255 / .26); animation: breathe 1.8s ease-in-out infinite alternate; }
 .puck .turn > .disc { inset: 9px; border: 4px solid #fff; background: radial-gradient(circle at 50% 30%, #6db4ff, #2166ff 70%); box-shadow: 0 5px 14px rgb(0 0 0 / .42); }
+.puck.guess .turn > .disc { background: #8b95a8; }
+.puck.guess .halo { background: rgb(139 149 168 / .3); }
 .puck svg { width: 100%; height: 100%; fill: #a9c4f2; stroke: #a9c4f2; stroke-width: 2.6; stroke-linejoin: round; }
 .puck .face svg { fill: #fff; stroke: #fff; }
 .puck .shadow { filter: blur(2.5px); opacity: .5; }

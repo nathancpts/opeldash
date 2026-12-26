@@ -297,7 +297,10 @@ export class Home {
     text(kmh, lost ? '–' : String(gps.kmh));
     // Chiffre net : on peut s'y fier. Chiffre pâle : le GPS est imprécis à cet endroit.
     const unsure = !lost && gps.quality === 'fair' && gps.moving;
-    text(unit, this.styleName ?? (lost ? 'GPS perdu' : unsure ? 'GPS imprécis' : 'km/h'));
+    // Dans un tunnel, sur un trajet, la voiture continue sur sa lancée : la position est estimée.
+    const guessed = lost && model.nav.phase === 'guiding' && model.car.along !== null;
+    text(unit, this.styleName ?? (guessed ? 'Position estimée' : lost ? 'GPS perdu' : unsure ? 'GPS imprécis' : 'km/h'));
+    this.map.puck.el.classList.toggle('guess', lost);
     speed.classList.toggle('unsure', unsure);
     speed.classList.toggle('over', over);
     show(sign, limit !== null);

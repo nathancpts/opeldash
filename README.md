@@ -20,6 +20,9 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 - Vitesse réelle, recalculée en continu : GPS prolongé jusqu'à l'instant présent, avec les capteurs de mouvement si on les active.
   Limitation de la route, alerte rouge au-delà (marge au choix). Le chiffre pâlit quand le GPS est imprécis.
 - Carte qui suit la voiture et tourne avec la route, en 3D (immeubles à leur vraie hauteur) ou en 2D. Claire le jour, sombre la nuit.
+  Le mouvement est continu, sans à-coups, même quand le GPS est imprécis ; sans itinéraire, la voiture est posée sur la route
+  où elle roule. On peut zoomer et glisser en roulant : « Recentrer » ramène la carte, ou elle revient seule après 15 secondes.
+  Dans un tunnel, sur un trajet, la position est estimée et les consignes continuent.
 - Monuments, musées, parcs, gares, hôpitaux et stations-service, chacun avec son pictogramme : les plus connus d'abord.
 - Info trafic TomTom (clé gratuite) : lignes rouges sur les routes, accidents, incendies, travaux, routes barrées contournées toutes seules,
   heure d'arrivée avec les bouchons. Une seule alerte à la fois, puis elle s'efface. Météo dangereuse et rappel de pause, sans clé.

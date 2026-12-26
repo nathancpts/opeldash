@@ -83,7 +83,8 @@ export class CarMotion {
 
   /** Sur un tracé : itinéraire (`main`) ou route reconnue sous la voiture. */
   follow(line, along, fix, main = true) {
-    if (this.#rest(fix, line, along)) return;
+    // Le guidage commence à l'arrêt : la voiture se pose sur le tracé et se tourne dans le bon sens.
+    if (!(main && this.#line !== line) && this.#rest(fix, line, along)) return;
     const now = this.#now(), time = this.#clock(fix.time), age = clamp(now - time, 0, 1.5);
     this.speed = fix.speed;
     this.#consistent(fix, time);
