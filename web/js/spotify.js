@@ -286,7 +286,9 @@ export class SpotifyService extends Emitter {
     this.#anchor = { at, seconds: s.position };
     if (changed) this.emit('track');
     if (changed || before !== id()) this.emit('state');
+    // La suite est connue d'avance : ses paroles et sa pochette seront prêtes.
     if (changed && this.queueOpen) this.loadQueue();
+    else if (changed && this.track) setTimeout(() => this.track?.uri === s.track.uri && this.loadQueue(), 2500);
   }
 
   // -------------------------------------------------------------- Commandes

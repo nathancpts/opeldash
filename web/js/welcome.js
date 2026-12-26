@@ -1,5 +1,6 @@
 // Écrans d'avant la route : comment installer l'appli depuis Safari, puis le tout premier démarrage.
 import { icon } from './icons.js';
+import { takeBack } from './transfer.js';
 
 const show = (inner) => {
   const el = document.createElement('div');
@@ -26,10 +27,15 @@ export function showInstall() {
 /** Premier démarrage : le prénom pour l'accueil, et un vrai toucher pour que l'iPad accorde la position et la voix. */
 export function showWelcome(unlock) {
   const el = show(`<img src="img/icon-512.png" alt=""><h1>Bienvenue dans Opel Dash</h1><p>L’iPad va te demander ta position : touche « Autoriser ». Elle sert à la vitesse, à la carte et au guidage, et reste sur l’iPad en dehors des services de carte.</p>
-    <input placeholder="Ton prénom (facultatif)" autocomplete="off" maxlength="24" enterkeyhint="done"><button class="main-button">Démarrer</button>`);
+    <input placeholder="Ton prénom (facultatif)" autocomplete="off" maxlength="24" enterkeyhint="done"><button class="main-button">Démarrer</button><button class="plain" data-back>J’avais déjà Opel Dash : reprendre mes réglages</button>`);
   const input = el.querySelector('input');
   input.addEventListener('keydown', (e) => e.key === 'Enter' && input.blur());
-  return new Promise((done) => el.querySelector('button').addEventListener('click', () => {
+  const back = el.querySelector('[data-back]');
+  back.addEventListener('click', async () => {
+    const said = await takeBack();
+    if (said) back.textContent = said;
+  });
+  return new Promise((done) => el.querySelector('.main-button').addEventListener('click', () => {
     unlock();
     leave(el);
     done(input.value.trim());

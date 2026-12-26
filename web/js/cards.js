@@ -90,7 +90,7 @@ export const CARDS = {
     show: (m) => m.nav.phase === 'guiding' && !!m.nav.progress,
     text: (m) => {
       const p = m.nav.progress;
-      return { a: m.nav.destination?.name ?? 'Arrivée', b: clock(m.time + p.seconds * 1000), c: written(p.remaining), d: duration(p.seconds) };
+      return { a: m.nameOf(m.nav.destination) || 'Arrivée', b: clock(m.time + p.seconds * 1000), c: written(p.remaining), d: duration(p.seconds) };
     },
     /** Petite route : la partie parcourue s'allume, la voiture avance dessus. */
     draw(c, w, h, m, night) {

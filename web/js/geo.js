@@ -72,6 +72,12 @@ export class RouteLine {
 
   get length() { return this.at[this.at.length - 1] ?? 0; }
 
+  /** Ce qu'il reste du tracé à partir de `from` mètres. */
+  rest(from) {
+    const { lat, lon } = this.position(from);
+    return [{ lat, lon }, ...this.points.filter((_, i) => this.at[i] > from + 1)];
+  }
+
   /** Distance depuis le départ du n-ième point d'origine. */
   along(i) { return this.at[this.index[clamp(i, 0, this.index.length - 1)] ?? 0] ?? 0; }
 

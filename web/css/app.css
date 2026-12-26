@@ -51,6 +51,9 @@ i { font-style: normal; }
 /* Chiffres et titres : larges, d'épaisseur régulière, comme sur un combiné d'instruments. */
 .wide { font-family: var(--num); font-stretch: 112%; font-weight: 500; letter-spacing: -.015em; font-variant-numeric: tabular-nums; }
 .cut { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cut > span { white-space: nowrap; }
+.rolls { text-overflow: clip; margin-left: -.9rem; padding-left: .9rem; -webkit-mask: linear-gradient(90deg, transparent, #000 .9rem, #000 calc(100% - 1.4rem), transparent); mask: linear-gradient(90deg, transparent, #000 .9rem, #000 calc(100% - 1.4rem), transparent); }
+.rolls > span { display: inline-block; will-change: transform; }
 
 /* Verre : la carte se devine, floutée ; un liseré clair fait le tour et suit la direction de la voiture. */
 .glass {
@@ -161,6 +164,25 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .lanes svg { height: 5.2rem; }
 .turncard .mark, .turncard .far { transition: color .3s; }
 .turncard.now .mark, .turncard.now .far { color: var(--turn); }
+/* Arrivé : le trajet en trois chiffres. */
+.recap { grid-column: 1 / -1; margin-top: 1.7rem; padding: 1.6rem 0 .3rem; display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; border-top: 1.5px solid var(--faint); }
+.recap > div + div { border-left: 1.5px solid var(--faint); }
+.recap b { display: block; font-size: 3rem; line-height: 1; }
+.recap small { font-size: .6em; margin-left: .22em; color: var(--soft); letter-spacing: 0; }
+.recap span { display: block; margin-top: .6rem; font-size: 1.5rem; line-height: 1; color: var(--soft); }
+.sheet .recap { margin: 0 0 1.8rem; padding: .4rem 0 0; border: 0; }
+.sheet .recap b { font-size: 3.4rem; }
+.sheet .recap span { font-size: 1.65rem; }
+.sheet .acts { margin-bottom: 1.8rem; }
+.sheet .acts .main-button { height: 6rem; font-size: 2rem; }
+.sheet .acts.three { grid-template-columns: auto 1fr auto; }
+.compact .sheet .acts.three { grid-template-columns: 1fr 1fr; }
+.compact .sheet .acts.three > :nth-child(2) { grid-column: 1 / -1; grid-row: 1; }
+
+.stages .txt b::first-letter { text-transform: uppercase; }
+.onward { grid-column: 1 / -1; margin-top: 1.7rem; min-width: 0; }
+.turncard, .dest .trip { cursor: pointer; transition: transform .28s var(--spring); }
+.turncard:active, .dest .trip:active { transform: scale(.985); }
 /* Un trait de lumière parcourt la flèche, dans le sens où il faut aller. */
 .turnicon .pulse { display: none; }
 .turncard.now .mark .pulse { display: inline; stroke: #fff; stroke-width: 3.4; stroke-dasharray: 26 140; animation: flow 1.15s cubic-bezier(.4, 0, .5, 1) infinite; }
@@ -384,6 +406,8 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .lyrics p.on { color: rgb(var(--ink)); scale: 1; filter: none; }
 .night .lyrics p.on { text-shadow: 0 0 3rem rgb(var(--art, 120 160 255) / .55); }
 .lyrics .pad { height: 60%; }
+.lyrics.still p { color: rgb(var(--ink) / .82); font-size: 2.4rem; font-weight: 650; padding: .55rem 0; scale: 1; filter: none; }
+.lyrics.still .pad { height: 30%; }
 .empty { flex: 1; display: grid; place-content: center; justify-items: center; gap: 1.2rem; color: var(--soft); text-align: center; padding: 3rem; font-size: 1.9rem; }
 .library, .record { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1.2rem; }
 .field { flex: none; height: 5.4rem; border-radius: 2.7rem; padding: 0 1.8rem; display: flex; align-items: center; gap: 1.2rem; background: var(--well); color: var(--soft); }

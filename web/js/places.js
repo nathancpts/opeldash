@@ -113,6 +113,9 @@ const ICONS = {
   supermarket: 'shopping-cart', mall: 'shopping-cart', restaurant: 'utensils', fast_food: 'utensils', cafe: 'utensils',
   hospital: 'cross', pharmacy: 'cross', clinic: 'cross', hotel: 'bed', park: 'trees', forest: 'trees', stadium: 'trophy',
 };
+/** Nom donné par toi, sinon celui du lieu. */
+export const called = (p) => p?.label || p?.name || '';
+
 /** Résultats sans intérêt pour une destination en voiture. */
 const NOISE = new Set([
   'bus_stop', 'platform', 'stop', 'stop_position', 'subway_entrance', 'waste_basket', 'bench', 'map', 'service', 'political', 'disused',

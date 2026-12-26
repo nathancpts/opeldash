@@ -86,7 +86,9 @@ model.on('refresh', () => {
     home.refresh();
     map.flat = model.settings.view === '2d';
     // Vue de dessus avec le nord en haut : la route peut aller partout, la voiture reste au centre.
-    map.anchor = home.desk ? 0.3 : model.settings.north || model.cards || document.body.classList.contains('stacked') ? 0.5 : 0.6;
+    // Widgets ouverts, ou grande console : elle remonte pour rester entière.
+    const tall = document.body.classList.contains('stacked');
+    map.anchor = home.desk ? 0.3 : model.cards && !tall ? 0.42 : model.settings.north || tall ? 0.5 : 0.6;
     map.step = model.nav.progress?.step ?? null;
     // Le clignotant s'allume avant de tourner, comme sur la vraie voiture.
     const p = model.nav.phase === 'guiding' ? model.nav.progress : null, near = p && p.distance < Math.max(55, model.gps.kmh * 1.4);
@@ -97,6 +99,7 @@ model.on('light', light);
 model.on('recenter', () => map.follow());
 model.on('route', (r) => { map.route = r; });
 model.on('preview', () => map.preview());
+model.on('overview', () => map.preview({ asked: true, along: model.nav.progress?.along ?? 0 }));
 model.on('hazards', (list) => { map.hazards = model.nav.route ? list : []; });
 const incidents = () => {
   const { line } = model.nav.route ?? {};

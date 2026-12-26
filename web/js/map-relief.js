@@ -20,6 +20,8 @@ export const reliefZoom = (speed) => {
 
 /** Aperçu d'un trajet, en secondes : on s'élève, la route se trace, on revient. */
 const RISE = 1.25, TRACE = [0.5, 2.15], STAY = 2.75, BACK = 1.5;
+/** Aperçu demandé d'un toucher : il laisse le temps de regarder. */
+const LOOK = 7.5;
 const smooth = (t) => t * t * t * (t * (6 * t - 15) + 10);
 const flatten = ([lon, lat]) => [(lon + 180) / 360, 0.5 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / (2 * Math.PI)];
 const unflatten = ([x, y]) => [x * 360 - 180, (Math.atan(Math.exp((0.5 - y) * 2 * Math.PI)) * 360) / Math.PI - 90];
@@ -362,6 +364,7 @@ export class ReliefMap {
   /** Ramène la carte sur la voiture, à son échelle normale. */
   follow(now = false) {
     const away = !this.#centered;
+    if (this.#tour?.asked) this.#comeDown();
     this.#extra = 0;
     this.following = true;
     this.#grip = null;
@@ -398,22 +401,40 @@ export class ReliefMap {
     this.#seen = '';
   }
 
-  /** Aperçu d'un nouveau trajet : la caméra s'élève, la route se trace jusqu'à l'arrivée, puis on revient derrière la voiture. */
-  preview() {
+  /** Vrai pendant un aperçu demandé d'un toucher. */
+  get touring() { return !!this.#tour?.asked; }
+
+  /**
+   * Aperçu d'un nouveau trajet : la caméra s'élève, la route se trace jusqu'à l'arrivée, puis on revient derrière la voiture.
+   * `asked` : demandé d'un toucher, même en roulant. On voit alors ce qu'il reste à faire depuis `along`, plus longtemps ; un second toucher redescend.
+   */
+  preview({ asked = false, along = 0 } = {}) {
     const line = this.#route?.line, { map, car } = this;
-    if (!this.#ready || !line || line.length < 500 || !car.here || !this.following || this.#grip || calm()) return;
+    if (asked && this.#tour) {
+      this.#comeDown();
+      return;
+    }
+    if (!this.#ready || !line || !car.here || this.#grip) return;
+    if (!asked && (line.length < 500 || !this.following || calm())) return;
+    if (asked && !this.#centered) this.follow();
     this.#endTour();
-    const { points } = line, step = Math.ceil(points.length / 1500), few = points.filter((_, i) => i % step === 0 || i === points.length - 1);
+    const points = asked ? line.rest(along) : line.points, step = Math.ceil(points.length / 1500), few = points.filter((_, i) => i % step === 0 || i === points.length - 1);
     const { w } = this.#size, side = w * 0.07, cam = wholeRoute(few, this.#size, { top: this.frame.top, bottom: this.frame.bottom, left: side, right: side + Math.max(0, this.#room) });
     // Un trajet minuscule ne gagne rien à être vu de plus haut.
-    if (cam.zoom > this.#view.zoom - 0.8) return;
+    if (!asked && cam.zoom > this.#view.zoom - 0.8) return;
     const tone = ROUTE_TONES[this.#taste.tone][this.#night ? 'night' : 'day'], round = { 'line-cap': 'round', 'line-join': 'round' };
     map.addSource('tour', { type: 'geojson', lineMetrics: true, data: lineString(few.map((p) => [p.lon, p.lat])) });
     const none = ['step', ['line-progress'], 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)'];
     map.addLayer({ id: 'tour-glow', type: 'line', source: 'tour', layout: round, paint: { 'line-gradient': none, 'line-width': 24, 'line-blur': 16, 'line-opacity': this.#night ? 0.6 : 0.35 } }, 'hazard-glow');
     map.addLayer({ id: 'tour-line', type: 'line', source: 'tour', layout: round, paint: { 'line-gradient': none, 'line-width': 7 } }, 'hazard-glow');
     this.#veil(true);
-    this.#tour = { start: performance.now() / 1000, cam, color: tone[0], traced: -1 };
+    this.#tour = { start: performance.now() / 1000, cam, color: tone[0], traced: -1, asked, stay: asked ? LOOK : STAY };
+  }
+
+  /** Retour derrière la voiture, depuis la hauteur où l'on est. */
+  #comeDown() {
+    const T = this.#tour, now = performance.now() / 1000, t = now - T.start;
+    if (t < T.stay) T.start = now - T.stay - BACK * (1 - clamp(t / RISE, 0, 1));
   }
 
   /** Cache le tracé ordinaire pendant l'aperçu. */
@@ -436,11 +457,11 @@ export class ReliefMap {
   /** Où en est l'aperçu : 0 derrière la voiture, 1 tout en haut. Avance le tracé au passage. */
   #touring(now) {
     const T = this.#tour, t = now - T.start;
-    if (t > STAY + BACK || this.car.speed > 7) {
+    if (t > T.stay + BACK || (!T.asked && this.car.speed > 7)) {
       this.#endTour();
       return 0;
     }
-    const f = smooth(clamp((t - TRACE[0]) / (TRACE[1] - TRACE[0]), 0, 1));
+    const f = T.asked ? 1 : smooth(clamp((t - TRACE[0]) / (TRACE[1] - TRACE[0]), 0, 1));
     if (f !== T.traced) {
       T.traced = f;
       const paint = (id, head) => this.map.setPaintProperty(id, 'line-gradient', f >= 1 ? ['step', ['line-progress'], T.color, 1, T.color]
@@ -449,7 +470,7 @@ export class ReliefMap {
       paint('tour-glow', T.color);
       if (f >= 1) this.map.setLayoutProperty('goal', 'visibility', 'visible');
     }
-    return t < RISE ? smooth(clamp(t / RISE, 0, 1)) : t < STAY ? 1 : 1 - smooth(clamp((t - STAY) / BACK, 0, 1));
+    return t < RISE ? smooth(clamp(t / RISE, 0, 1)) : t < T.stay ? 1 : 1 - smooth(clamp((t - T.stay) / BACK, 0, 1));
   }
 
   /** Début d'un geste : on retient la vue de départ. */

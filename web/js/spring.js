@@ -38,6 +38,39 @@ export function leave(node, to, { ms = 240, delay = 0, origin = null } = {}) {
   return node.animate([{ transform: 'none', opacity: 1 }, { opacity: 0, offset: 0.85 }, { transform: pose(to, 0), opacity: 0 }], { duration: calm() ? 1 : ms, delay, fill: 'forwards', easing: 'cubic-bezier(.5,0,.9,.6)' });
 }
 
+const going = new WeakMap();
+/**
+ * Montre ou retire un bloc. En arrivant, il joue son animation ; en partant, il s'en va vers `to` au lieu de disparaître d'un coup.
+ * `parts` : ce qui bouge, si ce n'est pas le bloc entier ; `lift` : il ne prend plus de place dès qu'il part.
+ */
+export function present(node, on, to, { parts = [node], lift = false } = {}) {
+  const back = going.get(node);
+  if (on) {
+    back?.();
+    if (node.hidden) node.hidden = false;
+    return;
+  }
+  if (node.hidden || back) return;
+  if (calm() || !parts.length) {
+    node.hidden = true;
+    return;
+  }
+  const box = lift && [node.getBoundingClientRect(), node.offsetParent.getBoundingClientRect()], style = node.style.cssText;
+  const moves = parts.map((p, i) => leave(p, to, { ms: 220, delay: i * 30 }));
+  if (lift) Object.assign(node.style, { position: 'absolute', left: box[0].left - box[1].left + 'px', top: box[0].top - box[1].top + 'px', width: box[0].width + 'px', margin: 0 });
+  const end = () => {
+    going.delete(node);
+    if (lift) node.style.cssText = style;
+    for (const m of moves) m.cancel();
+  };
+  going.set(node, end);
+  Promise.all(moves.map((m) => m.finished)).then(() => {
+    if (going.get(node) !== end) return;
+    node.hidden = true;
+    end();
+  }, () => {});
+}
+
 /** D'où sort une fenêtre, par rapport à sa place : décalage et échelle. `spot` : le bouton, ou son ancien contour. */
 export function fromSpot(node, spot, least = 0.22) {
   const b = node.getBoundingClientRect(), a = spot?.getBoundingClientRect?.() ?? spot;

@@ -134,7 +134,7 @@ export class MusicPanel {
   /** Parole chantée en ce moment, pour le bandeau. */
   sung() {
     const { lyrics, spotify } = this.model;
-    if (!spotify.playing || !lyrics.lines.length) return '';
+    if (!spotify.playing || !lyrics.lines.length || lyrics.still) return '';
     return lyrics.lines[lineAt(lyrics.lines, spotify.position() + 0.25)]?.text ?? '';
   }
 
@@ -148,6 +148,11 @@ export class MusicPanel {
     this.#once('total', '-' + minutes(Math.max(0, total - at)), (v) => { this.$('.times').lastElementChild.textContent = v; });
     const box = this.$('.lyrics');
     if (!box) return;
+    if (lyrics.still) {
+      // Sans les temps, le texte avance au rythme du morceau, tant que tu n'y touches pas.
+      if (Date.now() - this.#held > 8000) box.scrollTop = Math.max(0, part * 1.06 - 0.05) * (box.scrollHeight - box.clientHeight);
+      return;
+    }
     const i = lineAt(lyrics.lines, at + 0.25);
     if (i !== this.#line) this.#sing(box, i);
   }
@@ -213,13 +218,13 @@ export class MusicPanel {
 
   #words() {
     if (this.#view !== 'connected' || this.#page !== 'play') return;
-    const { lines, loading } = this.model.lyrics, box = this.$('.panel');
+    const { lines, loading, still, instrumental } = this.model.lyrics, box = this.$('.panel');
     this.#line = -1;
     if (!lines.length) {
-      box.innerHTML = `<div class="empty">${icon(loading ? 'loader-circle' : 'mic-vocal', '3.8rem', 2).replace('class="', loading ? 'class="spin ' : 'class="')}<span>${loading ? 'Recherche des paroles…' : this.model.spotify.track ? 'Pas de paroles synchronisées pour ce titre' : 'Lance un titre : les paroles s’affichent ici'}</span></div>`;
+      box.innerHTML = `<div class="empty">${icon(loading ? 'loader-circle' : 'mic-vocal', '3.8rem', 2).replace('class="', loading ? 'class="spin ' : 'class="')}<span>${loading ? 'Recherche des paroles…' : instrumental ? 'Titre instrumental' : this.model.spotify.track ? 'Les paroles de ce titre n’existent pas encore dans la base' : 'Lance un titre : les paroles s’affichent ici'}</span></div>`;
       return;
     }
-    box.innerHTML = `<div class="lyrics">${lines.map((l) => `<p>${safe(l.text) || '♪'}</p>`).join('')}<div class="pad"></div></div>`;
+    box.innerHTML = `<div class="lyrics ${still ? 'still' : ''}">${lines.map((l) => `<p>${safe(l.text) || '♪'}</p>`).join('')}<div class="pad"></div></div>`;
     const list = box.firstElementChild;
     for (const n of ['touchmove', 'wheel']) list.addEventListener(n, () => { this.#held = Date.now(); }, { passive: true });
     this.song();

@@ -1,20 +1,21 @@
 // Feuilles par-dessus la carte : destination, essence, réglages.
 import { KINDS, detailOf, titleOf } from './alerts.js';
-import { decimal, duration, written } from './base.js';
+import { clock, decimal, duration, written } from './base.js';
 import { PAINTS } from './car3d.js';
 import { CARDS } from './cards.js';
 import { GAUGES, drawGauge, rgba } from './draw.js';
 import { distance } from './geo.js';
-import { icon } from './icons.js';
+import { icon, turnIcon } from './icons.js';
 import { CLEAR, quiet } from './keyboard.js';
 import { ROUTE_TONES } from './map-style.js';
 import { MAX_WIDGETS } from './model.js';
 import { safe } from './music.js';
 import { DEMO_KEY, FREE, googlePage } from './details.js';
 import { MARKS, SLOTS, markFor, searchPlaces, wazeWeb } from './places.js';
-import { travelTime } from './route.js';
+import { signs, travelTime } from './route.js';
 import { FUELS, byPrice } from './services.js';
 import { arrive, fromSpot, lastTouched, leave } from './spring.js';
+import { packUp, takeBack } from './transfer.js';
 import { VERSION } from './version.js';
 import { VOICES } from './voice.js';
 
@@ -33,9 +34,16 @@ const line = ({ dot, color, title, detail = '', far = '', edit = '', attrs = '' 
   <span class="dot ${color}">${icon(dot, '2.6rem', 2.3)}</span><div class="txt"><b class="cut">${safe(title)}</b>${detail ? `<span class="cut">${safe(detail)}</span>` : ''}</div>
   ${far ? `<span class="far">${far}</span>` : ''}${edit}</div>`;
 
+const away = (meters) => (meters < 20 ? 'ici' : written(meters));
+const row = (dot, title, detail) => `<div class="line">${dot}<div class="txt"><b class="cut">${safe(title)}</b>${detail ? `<span class="cut">${safe(detail)}</span>` : ''}</div><span class="far" data-live></span></div>`;
+
 export class Sheets {
   #name = null;
   #arg = null;
+  #held = false;
+  #late = false;
+  /** Vrai quand on cherche un arrêt en route, et non une nouvelle destination. */
+  #stop = false;
   #search = { text: '', results: [], state: 'idle', turn: 0, timer: 0 };
 
   constructor(root, model, updates) {
@@ -47,13 +55,27 @@ export class Sheets {
       if (p) this.open('keep', { id, place: p, label: p.label, mark: p.mark, chosen: true }); else this.open('address', { id });
     }).on('close', () => this.close());
     model.on('noWaze', (place) => this.open('noWaze', place)).on('light', () => this.#fill());
-    model.fuel.on('change', () => this.#name === 'fuel' && this.#fill());
-    model.places.on('change', () => ['destination', 'settings'].includes(this.#name) && this.#fill());
+    // Ce qui change tout seul attend que le doigt soit levé : un bouton ne disparaît jamais sous lui.
+    const renew = (...names) => () => {
+      if (!names.includes(this.#name)) return;
+      if (this.#held) this.#late = true; else this.#fill();
+    };
+    root.addEventListener('pointerdown', () => { this.#held = true; }, { passive: true });
+    for (const n of ['pointerup', 'pointercancel']) {
+      addEventListener(n, () => this.#held && setTimeout(() => {
+        this.#held = false;
+        if (this.#late) this.#fill();
+        this.#late = false;
+      }, 80), { passive: true });
+    }
+    model.fuel.on('change', renew('fuel'));
+    model.places.on('change', renew('destination', 'settings'));
     model.settings.on('change', () => this.#name && this.#fill());
-    model.on('hazards', () => this.#name === 'hazards' && this.#fill());
-    model.on('traffic', () => this.#name === 'settings' && this.#fill());
-    model.spotify.on('link', () => this.#name === 'settings' && this.#fill());
-    updates.on('change', () => this.#name === 'settings' && this.#fill());
+    model.on('hazards', renew('hazards'));
+    model.nav.on('progress', renew('stages', 'hazards')).on('change', () => this.#name === 'stages' && model.nav.phase !== 'guiding' && this.close());
+    model.on('traffic', renew('settings'));
+    model.spotify.on('link', renew('settings'));
+    updates.on('change', renew('settings'));
     root.addEventListener('click', (e) => this.#click(e));
     root.addEventListener('input', (e) => this.#input(e));
     root.addEventListener('change', (e) => { if (e.target.name === 'driver') model.settings.driver = e.target.value.trim(); });
@@ -63,7 +85,7 @@ export class Sheets {
       if (e.target.name === 'label') this.#keep();
       else if (e.target.type === 'search') {
         const mine = this.model.places.match(this.#search.text)[0];
-        if (mine && this.#name === 'destination') this.model.go(mine);
+        if (mine && this.#name === 'destination') this.#leaveFor(mine);
         else if (this.#search.results[0]) this.#choose(this.#search.results[0]);
       }
     });
@@ -76,12 +98,13 @@ export class Sheets {
     const again = !!this.#name, from = this.#name;
     this.#name = name;
     this.#arg = arg;
-    this.#help = false;
+    if (name === 'destination' && !back) this.#stop = !!arg?.stop; else if (!again) this.#stop = false;
+    this.#help = this.#packed = false;
     document.body.classList.add('sheeted');
     const title = {
-      destination: 'Où va-t-on ?', address: arg?.id in SLOTS ? `Adresse : ${SLOTS[arg.id].title}` : arg?.id ? 'Changer l’adresse' : 'Ajouter une adresse',
+      destination: this.#stop ? 'Ajouter un arrêt' : 'Où va-t-on ?', address: arg?.id in SLOTS ? `Adresse : ${SLOTS[arg.id].title}` : arg?.id ? 'Changer l’adresse' : 'Ajouter une adresse',
       keep: arg?.id ? 'Modifier l’adresse' : 'Enregistrer cette adresse', place: arg?.label ?? arg?.name, fuel: 'Essence', settings: 'Réglages',
-      noWaze: 'Waze ne s’est pas ouvert', hazards: 'Sur ton trajet',
+      noWaze: 'Waze ne s’est pas ouvert', hazards: 'Sur ton trajet', stages: `Vers ${this.model.nameOf(this.model.nav.destination)}`,
     }[name];
     const search = name === 'destination' || name === 'address';
     if (name === 'settings' && arg) this.#room = arg;
@@ -92,7 +115,7 @@ export class Sheets {
     this.root.innerHTML = `<div class="scrim" data-close></div><section class="sheet glass ${name}" role="dialog" aria-label="${safe(title)}">
       <header>${canReturn ? `<button class="return" data-return aria-label="Retour">${icon('chevron-left', '3rem', 2.6)}</button>` : ''}<h2>${safe(title)}</h2><button class="close" data-close aria-label="Fermer" style="align-self:center">${icon('x', '2.3rem', 2.9)}</button></header>
       ${field}
-      ${name === 'destination' || name === 'fuel' ? '<div class="via"></div>' : ''}${name === 'settings' ? '<div class="halves"><nav class="rooms"></nav><div class="body"></div></div>' : '<div class="body"></div>'}</section>`;
+      ${(name === 'destination' && !this.#stop) || name === 'fuel' ? '<div class="via"></div>' : ''}${name === 'settings' ? '<div class="halves"><nav class="rooms"></nav><div class="body"></div></div>' : '<div class="body"></div>'}</section>`;
     // D'une feuille à l'autre : le fond reste, seul le contenu glisse.
     if (again) {
       this.root.firstElementChild.style.animation = 'none';
@@ -135,7 +158,7 @@ export class Sheets {
     // On ne retire pas le champ que tu es en train de remplir.
     if (this.#name === 'settings' && ['driver', 'tomtom', 'google'].includes(document.activeElement?.name)) return;
     const top = body.scrollTop, secret = 'input[type="password"]', typed = body.querySelector(secret)?.value;
-    ({ destination: () => this.#places(body), address: () => this.#places(body), fuel: () => this.#fuel(body), settings: () => this.#settings(body), hazards: () => this.#hazards(body), noWaze: () => this.#noWaze(body), place: () => this.#place(body), keep: () => this.#naming(body) })[this.#name]();
+    ({ destination: () => this.#places(body), address: () => this.#places(body), fuel: () => this.#fuel(body), settings: () => this.#settings(body), hazards: () => this.#hazards(body), stages: () => this.#stages(body), noWaze: () => this.#noWaze(body), place: () => this.#place(body), keep: () => this.#naming(body) })[this.#name]();
     body.scrollTop = top;
     const field = body.querySelector(secret);
     if (typed && field) field.value = typed;
@@ -203,6 +226,9 @@ export class Sheets {
     }, 300);
   }
 
+  /** On y va : tout de suite, ou en passant si c'est un arrêt. */
+  #leaveFor(place) { if (this.#stop) this.model.stopBy(place); else this.model.go(place); }
+
   /** Résultat touché : la fiche du lieu, ou l'adresse qu'on était en train de choisir. */
   #choose(p) {
     if (this.#name !== 'address') {
@@ -232,7 +258,7 @@ export class Sheets {
     const { place, id = null, label, mark } = this.#arg, title = label?.trim();
     this.model.places.keep(place, { id, label: title, mark });
     this.model.say(`${title || place.name} : enregistré`);
-    this.open('destination');
+    this.open('destination', { stop: this.#stop });
   }
 
   // -------------------------------------------------------------- Fiche d'un lieu
@@ -266,7 +292,7 @@ export class Sheets {
     body.innerHTML = `${d === undefined ? '<div class="photos wait"><i></i></div>' : photos.length ? `<div class="photos">${photos.map((x) => `<figure><img src="${safe(x.src)}" alt="" loading="lazy" draggable="false">${x.by ? `<figcaption>${safe(x.by)}</figcaption>` : ''}</figure>`).join('')}</div>` : ''}
       ${facts.length ? `<div class="facts">${facts.join('<i>·</i>')}</div>` : ''}
       <div class="spot"><span class="cut">${safe([mine && mine.label !== p.name ? p.name : '', d?.address || p.detail].filter(Boolean).join(', '))}</span>${d?.now ? `<b class="${d.now.open ? 'green' : 'red'}">${safe(d.now.text)}</b>` : ''}</div>
-      <div class="goes"><button class="main-button go-blue" data-go>${icon('navigation', '2.4rem', 2.4)}Y aller<span>${[this.#eta ? duration(this.#eta) : '', written(distance(here, p))].filter(Boolean).join(' · ')}</span></button>
+      <div class="goes"><button class="main-button go-blue" data-go>${icon(this.#stop ? 'map-pin-plus' : 'navigation', '2.4rem', 2.4)}${this.#stop ? 'Ajouter l’arrêt' : 'Y aller'}<span>${[this.#eta ? duration(this.#eta) : '', written(distance(here, p))].filter(Boolean).join(' · ')}</span></button>
         <button class="big" ${mine ? `data-edit="${mine.id}"` : 'data-save'} aria-label="${mine ? 'Modifier' : 'Enregistrer'}">${icon(mine ? 'bookmark' : 'bookmark-plus', '2.7rem', 2.2)}</button>
         ${tel ? `<a class="big" href="tel:${tel}" aria-label="Appeler">${icon('phone', '2.6rem', 2.2)}</a>` : ''}${site ? `<a class="big" href="${safe(site)}" target="_blank" rel="noopener" aria-label="Site web">${icon('globe', '2.6rem', 2.1)}</a>` : ''}</div>
       ${d?.about ? `<p class="about">${safe(d.about)}</p>` : ''}
@@ -300,18 +326,43 @@ export class Sheets {
   // -------------------------------------------------------------- Alertes du trajet
 
   #hazards(body) {
-    const { alerts } = this.model;
-    body.innerHTML = alerts.ahead.length
-      ? `<div class="group">${alerts.ahead.map((h) => {
-        const k = KINDS[h.kind];
-        return `<div class="line"><span class="dot" style="background:${k.hue}">${icon(k.icon, '2.7rem', 2.3)}</span><div class="txt"><b class="cut">${safe(titleOf(h))}</b><span class="cut">${safe(detailOf(h))}</span></div><span class="far">${h.distance < 20 ? 'ici' : written(h.distance)}</span></div>`;
-      }).join('')}</div>`
-      : '<div class="empty">Rien à signaler sur ton trajet</div>';
+    const { ahead } = this.model.alerts;
+    this.#list(body, ahead.map((h) => h.id).join(), () => (ahead.length ? `<div class="group">${ahead.map((h) => this.#hazard(h)).join('')}</div>` : '<div class="empty">Rien à signaler sur ton trajet</div>'), ahead.map((h) => away(h.distance)));
+  }
+
+  #hazard(h) { return row(`<span class="dot" style="background:${KINDS[h.kind].hue}">${icon(KINDS[h.kind].icon, '2.7rem', 2.3)}</span>`, titleOf(h), detailOf(h)); }
+
+  // -------------------------------------------------------------- Étapes du trajet
+
+  /** Ce qu'il reste à faire, dans l'ordre : chaque manœuvre et chaque perturbation, avec sa distance depuis la voiture. */
+  #stages(body) {
+    const { nav, alerts, arrival, time, after } = this.model, p = nav.progress, name = this.model.nameOf(nav.destination);
+    if (!p) return;
+    const list = [...nav.route.steps.slice(p.index).filter((s) => !s.leaving).map((step) => ({ at: step.at, step })), ...alerts.ahead.map((h) => ({ at: Math.max(p.along, h.start), h }))].sort((a, b) => a.at - b.at);
+    const facts = [clock(time + arrival.seconds * 1000), 'arrivée', duration(arrival.seconds), arrival.delay >= 60 ? `dont ${duration(arrival.delay)} de bouchons` : 'de route', written(p.remaining), nav.route.tolls ? 'avec péage' : 'à faire'];
+    this.#list(body, list.map(({ at, h }) => h?.id ?? at | 0).join(), () => `<div class="recap">${[0, 1, 2].map(() => '<div><b class="wide" data-live></b><span data-live></span></div>').join('')}</div>
+      <div class="acts three"><button class="main-button danger" data-halt>Arrêter</button><button class="main-button" data-stop>${icon('map-pin-plus', '2.3rem', 2.3)}Ajouter un arrêt</button><button class="main-button" data-whole>${icon('route', '2.3rem', 2.3)}Tout voir</button></div>
+      <div class="group">${list.map(({ step, h }) => {
+        if (h) return this.#hazard(h);
+        if (step.kind === 'arrive') return row(`<span class="dot c-green">${turnIcon(step, '2.8rem')}</span>`, name, nav.destination.label ? nav.destination.name : nav.destination.detail);
+        const s = signs(step);
+        return row(`<span class="dot c-blue">${turnIcon(step, '3.6rem')}</span>`, s.name || s.lead, s.name === step.text ? '' : step.text);
+      }).join('')}${after ? row(`<span class="dot c-violet">${icon('flag', '2.6rem', 2.3)}</span>`, `Ensuite : ${this.model.nameOf(after)}`, 'Le trajet reprend après cet arrêt') : ''}</div>`, [...facts, ...list.map(({ at }) => away(at - p.along))]);
+  }
+
+  /** Liste qui vit : redessinée seulement si ses lignes changent. Sinon, seuls ses chiffres bougent, sans gêner le doigt. */
+  #list(body, id, make, live) {
+    if (body.dataset.id !== id || !body.firstChild) {
+      body.dataset.id = id;
+      body.innerHTML = make();
+    }
+    body.querySelectorAll('[data-live]').forEach((n, i) => { if (n.textContent !== live[i]) n.textContent = live[i]; });
   }
 
   // -------------------------------------------------------------- Réglages
 
   #help = false;
+  #packed = false;
   #room = 'drive';
 
   #settings(body) {
@@ -335,6 +386,8 @@ export class Sheets {
   }
 
   get help() { return this.#help; }
+  /** Vrai une fois les réglages copiés : la suite des gestes s'affiche. */
+  get packed() { return this.#packed; }
 
   /** Réglages › Alertes : la clé est essayée pour de vrai avant d'être gardée. */
   async #connect(button) {
@@ -361,6 +414,14 @@ export class Sheets {
     let b;
     // Les boutons posés sur une ligne passent avant la ligne elle-même.
     if (hit('close')) this.close();
+    else if (hit('halt')) {
+      this.close();
+      model.stopGuidance();
+    } else if (hit('stop')) this.open('destination', { stop: true });
+    else if (hit('whole')) {
+      this.close();
+      model.emit('overview');
+    }
     else if (hit('return')) this.open('destination', null, { back: true });
     else if (hit('new')) this.open('address', { id: null });
     else if ((b = hit('star'))) this.open('keep', { place: this.#search.results[b.dataset.star], label: this.#search.results[b.dataset.star].name.slice(0, 28), mark: markFor(this.#search.results[b.dataset.star].name) });
@@ -371,19 +432,18 @@ export class Sheets {
       const gone = model.places.find(b.dataset.drop);
       model.places.drop(b.dataset.drop);
       model.say(`${gone?.label ?? 'Adresse'} : supprimée`);
-      this.open('destination');
+      this.open('destination', { stop: this.#stop });
     } else if (hit('keep')) this.#keep();
     else if ((b = hit('mark'))) {
       this.#arg.mark = b.dataset.mark;
       this.#arg.chosen = true;
       this.#fill();
     } else if (hit('go')) {
-      const p = this.#arg;
-      model.go(p);
+      this.#leaveFor(this.#arg);
     }
     else if ((b = hit('room'))) {
       this.#room = b.dataset.room;
-      this.#help = false;
+      this.#help = this.#packed = false;
       this.#fill();
       this.root.querySelector('.body').scrollTop = 0;
     } else if ((b = hit('connect'))) this.#connect(b);
@@ -409,7 +469,7 @@ export class Sheets {
     else if ((b = hit('edit'))) {
       const p = model.places.find(b.dataset.edit);
       if (p) this.open('keep', { id: p.id, place: p, label: p.label, mark: p.mark, chosen: true }); else this.open('address', { id: b.dataset.edit });
-    } else if ((b = hit('mine'))) model.go(model.places.find(b.dataset.mine));
+    } else if ((b = hit('mine'))) this.#leaveFor(model.places.find(b.dataset.mine));
     else if ((b = hit('forget'))) model.places.forget(model.places.recents[b.dataset.forget]);
     else if ((b = hit('set'))) {
       const [key, value] = b.dataset.set.split(':');
@@ -418,13 +478,14 @@ export class Sheets {
     else if ((b = hit('result'))) this.#choose(this.#search.results[b.dataset.result]);
     else if ((b = hit('recent'))) {
       const p = model.places.recents[b.dataset.recent];
-      if (this.#name === 'address') this.#choose(p); else model.go(p);
+      if (this.#name === 'address') this.#choose(p); else this.#leaveFor(p);
     }
     else if ((b = hit('slot'))) model.goTo(b.dataset.slot);
     else if ((b = hit('open'))) this.open(b.dataset.open);
     else if ((b = hit('station'))) {
       const s = model.fuel.stations.find((x) => x.id === b.dataset.station);
-      if (s) model.go({ name: `Station, ${s.city}`, detail: s.address, lat: s.lat, lon: s.lon });
+      // En plein trajet, on ne fait que passer à la pompe : la destination reste la même.
+      if (s) model.stopBy({ name: `Station, ${s.city}`, detail: s.address, lat: s.lat, lon: s.lon });
     } else if (hit('guide')) {
       const p = this.#arg;
       this.close();
@@ -440,7 +501,14 @@ export class Sheets {
       model.trip.reset();
       model.say('Trajet remis à zéro');
       this.#fill();
-    } else if (hit('side')) {
+    } else if (hit('pack')) {
+      navigator.clipboard.writeText(packUp()).then(() => {
+        this.#packed = true;
+        this.#fill();
+        model.say('Réglages copiés');
+      }, () => model.say('L’iPad a refusé la copie, réessaie'));
+    } else if (hit('unpack')) takeBack().then((said) => said && model.say(said));
+    else if (hit('side')) {
       this.#help = !this.#help;
       this.#fill();
     } else if (hit('check')) this.updates.check();
@@ -562,7 +630,10 @@ const ROOMS = {
         ${u.go('data-reset', 'refresh-cw', 'c-teal', 'Remettre le trajet à zéro', decimal(m.trip.kilometers) + ' km')}
         ${u.go('data-side', 'columns-2', 'c-violet', 'Mettre Waze à côté', '')}
         ${sheets.help ? '<div class="steps"><p>1. Réglages de l’iPad › Multitâche et gestes › Apps en fenêtres.</p><p>2. Ouvre Waze, puis Opel Dash, et pose une fenêtre à gauche, l’autre à droite.</p><p>3. À moitié d’écran, Opel Dash passe tout seul en format étroit.</p></div>' : ''}</div>
-        <p class="foot">Opel Dash ${VERSION}. Carte, itinéraires et limitations : © contributeurs OpenStreetMap, OpenFreeMap, OpenMapTiles, Valhalla (FOSSGIS). Trafic : TomTom. Adresses : Base adresse nationale et Photon. Météo : Open-Meteo. Carburants : data.economie.gouv.fr. Paroles : LRCLIB. <a href="licences.txt" target="_blank" rel="noopener">Licences</a></p>`;
+        <h3>Changer d’icône ou réinstaller</h3><div class="group">
+        ${u.row('copy', 'c-amber', 'Mes réglages', 'Adresses, clés et comptes, par le presse-papiers', '<div class="chips"><button data-pack>Copier</button><button data-unpack>Reprendre</button></div>')}
+        ${sheets.packed ? '<div class="steps"><p>1. Dans Safari, ouvre <b>nathancpts.github.io/opeldash</b>, puis Partager › « Sur l’écran d’accueil ».</p><p>2. Ouvre la nouvelle icône et touche « Reprendre mes réglages ».</p><p>3. Tout est revenu ? Supprime l’ancienne icône.</p></div>' : ''}</div>
+        <p class="foot">Opel Dash ${VERSION}. Carte, itinéraires et limitations : © contributeurs OpenStreetMap, OpenFreeMap, OpenMapTiles, Valhalla (FOSSGIS). Trafic : TomTom. Adresses : Base adresse nationale et Photon. Météo : Open-Meteo. Carburants : data.economie.gouv.fr. Paroles : LRCLIB. Voix de synthèse : Supertonic. <a href="licences.txt" target="_blank" rel="noopener">Licences</a></p>`;
     },
   },
 };

@@ -8,7 +8,7 @@ import { clamp, compass } from './geo.js';
 import { icon, laneIcon, turnIcon } from './icons.js';
 import { MusicPanel, artwork, safe } from './music.js';
 import { SLOTS } from './places.js';
-import { arrive, fromSpot, glide, leave } from './spring.js';
+import { arrive, calm, fromSpot, glide, leave, present } from './spring.js';
 import { signs } from './route.js';
 import { skyIcon } from './services.js';
 
@@ -26,6 +26,21 @@ const once = (node, key, id, write) => {
 const text = (node, value) => once(node, 'text', value, () => { node.textContent = value; });
 const html = (node, id, make) => once(node, 'html', id, () => { node.innerHTML = make(); });
 const show = (node, on) => { if (node.hidden === on) node.hidden = !on; };
+/** Par où s'en vont les blocs : vers le bord d'où ils sont venus. */
+const UP = { y: -46, s: 0.94 }, LEFT = { x: -70, s: 0.96 }, SMALL = { s: 0.5 };
+/** Texte trop long pour sa place : il glisse jusqu'au bout au lieu de finir par des points. `loop` : il revient, puis recommence. */
+const roll = (node, value, loop = false) => once(node, 'roll', `${value}|${loop}|${node.parentElement.clientWidth}`, () => {
+  const line = document.createElement('span');
+  line.textContent = value;
+  node.replaceChildren(line);
+  node.classList.remove('rolls');
+  const over = line.offsetWidth - node.clientWidth;
+  if (over < 3 || calm()) return;
+  node.classList.add('rolls');
+  const end = `translateX(${-over - 6}px)`;
+  if (loop) line.animate([{ transform: 'none' }, { transform: 'none', offset: 0.3 }, { transform: end, offset: 0.8 }, { transform: end }], { duration: 5200 + over * 34, iterations: Infinity, direction: 'alternate', easing: 'ease-in-out' });
+  else line.animate([{ transform: 'none' }, { transform: end }], { duration: 500 + over * 11, delay: 550, fill: 'forwards', easing: 'cubic-bezier(.4,0,.4,1)' });
+});
 /** « 550 m » : le nombre en grand, l'unité plus discrète. */
 const split = (value) => value.replace(/^([\d,]+) (\D+)$/, '$1<small>$2</small>');
 
@@ -39,7 +54,7 @@ export class Home {
     this.map = map;
     root.innerHTML = `
       <div class="top">
-        <section class="turncard glass" hidden></section>
+        <section class="turncard glass" data-do="steps" hidden></section>
         <section class="clock glass">
           <b class="time wide"></b>
           <div class="sky" hidden><span></span><b class="wide"></b><em></em></div>
@@ -56,7 +71,7 @@ export class Home {
         <div class="left">
           <button class="source glass" data-do="credits" aria-label="Sources de la carte">© <span>OpenStreetMap · OpenMapTiles · OpenFreeMap</span></button>
           <div class="demo glass" hidden>Démonstration <button data-do="stopDemo">Arrêter</button></div>
-          <button class="brief glass" data-do="recenter" hidden><b class="wide"></b><span></span></button>
+          <button class="brief glass" data-do="overview" aria-label="Voir tout le trajet" hidden><b class="wide"></b><span></span></button>
         </div>
         <div class="mapbuttons">
           <button class="back" data-do="recenter" hidden>${icon('arrow', '2.3rem')}Recentrer</button>
@@ -106,9 +121,12 @@ export class Home {
       fuel: () => model.emit('sheet', 'fuel'),
       place: () => model.goTo(node.dataset.id),
       stop: () => model.stopGuidance(),
+      onward: () => model.onward(),
       waze: () => model.openWaze(),
       retry: () => model.guide(model.nav.destination),
       recenter: () => model.emit('recenter'),
+      overview: () => model.emit('overview'),
+      steps: () => model.nav.phase === 'guiding' && model.emit('sheet', 'stages'),
       credits: () => this.credits(),
       swap: () => {
         model.settings.view = model.settings.view === '3d' ? '2d' : '3d';
@@ -272,7 +290,7 @@ export class Home {
     const { model, $: { note, demo, back, seg, hazards, cards } } = this;
     const rooms = [model.music, model.cards, model.nav.phase, !!model.demo, model.settings.widgets, !!model.nav.progress?.next, !!model.weather.now].join();
     const front = document.body.classList.contains('sheeted');
-    show(note, !!model.notice && !front);
+    present(note, !!model.notice && !front, UP);
     show(this.toast, !!model.notice && front);
     if (model.notice) for (const n of [note, this.toast]) text(n, model.notice);
     show(demo, !!model.demo);
@@ -284,12 +302,12 @@ export class Home {
     this.#help();
     this.#alert();
 
-    show(back, !model.following);
+    present(back, !model.following || this.map.touring, SMALL);
     const flat = model.settings.view === '2d';
     seg.children[0].classList.toggle('on', flat);
     seg.children[1].classList.toggle('on', !flat);
-    const ahead = model.nav.active ? model.alerts.ahead.length : 0;
-    show(hazards, ahead > 0);
+    const ahead = model.nav.phase === 'guiding' ? model.alerts.ahead.length : 0;
+    present(hazards, ahead > 0, SMALL);
     if (ahead) text(hazards.lastElementChild, String(ahead));
 
     if (this.desk && model.nav.progress) {
@@ -300,7 +318,7 @@ export class Home {
 
     const shown = !cards.hidden, playing = this.playing ?? false, open = model.music && !this.narrow, moved = rooms !== this.rooms;
     const apply = () => {
-      show(cards, model.cards);
+      present(cards, model.cards, { y: 60, s: 0.86 }, { parts: [...cards.children].filter((c) => !c.hidden), lift: true });
       if (this.narrow || model.music) this.panel.refresh(true); else if (!playing) this.panel.refresh(false);
       if (moved) {
         this.rooms = rooms;
@@ -315,8 +333,8 @@ export class Home {
 
   /** Changement de disposition : les blocs glissent, et la musique sort de sa pochette ou y rentre. */
   #rearrange(apply, music) {
-    const { dest, speed, tunes, clock: time, seg } = this.$, panel = this.panel.el, from = tunes.getBoundingClientRect();
-    glide([dest, speed, tunes, time, seg].filter((n) => n.offsetWidth), apply);
+    const { dest, speed, tunes, clock: time, seg, source, back, hazards } = this.$, panel = this.panel.el, from = tunes.getBoundingClientRect();
+    glide([dest, speed, tunes, time, seg, source, back, hazards].filter((n) => n.offsetWidth), apply);
     if (music === null) return;
     this.going?.cancel();
     this.going = null;
@@ -370,7 +388,11 @@ export class Home {
     speed.classList.toggle('over', over);
     show(sign, limit !== null);
     if (limit !== null) {
-      text(sign, String(limit));
+      // La limitation vient de changer : le panneau rebondit, on le remarque sans quitter la route des yeux.
+      once(sign, 'limit', limit, () => {
+        sign.textContent = limit;
+        if (this.awake) arrive(sign, { s: 0.5 }, { time: 0.5, bounce: 0.34, fade: 0 });
+      });
       sign.classList.toggle('long', limit > 99);
     }
     this.gauge.set({ speed: lost ? 0 : gps.kmh, over, limit, style: model.settings.gauge, night: model.night, scale: this.narrow ? 1.2 : SIZES[model.settings.size] });
@@ -393,7 +415,7 @@ export class Home {
   /** Alerte du moment : surgit, dit l'essentiel, puis s'en va. */
   #alert() {
     const { alert } = this.$, a = this.model.alerts.current;
-    show(alert, !!a);
+    present(alert, !!a, document.body.classList.contains('guiding') ? LEFT : UP);
     if (!a) return;
     const k = KINDS[a.kind];
     a.dodge = !!a.hazard && ['jam', 'accident', 'closed', 'fire', 'flood'].includes(a.kind) && this.model.nav.phase === 'guiding' && !this.model.demo;
@@ -409,14 +431,20 @@ export class Home {
 
   #turncard() {
     const { card } = this.$, { nav, gps } = this.model;
-    show(card, nav.active);
+    present(card, nav.active, LEFT);
     if (!nav.active) return;
     const close = `<button class="close" data-do="stop" aria-label="Fermer" style="align-self:center">${icon('x', '2.4rem', 2.8)}</button>`;
     if (nav.phase === 'guiding' && nav.progress) {
       const { step, next, distance } = nav.progress;
       html(card, 'guide', () => '<div class="mark"></div><div class="words"><b class="far wide"></b><p class="road"><span></span><b></b></p></div><div class="then" hidden><span>puis</span><div></div></div><div class="lanes"><div></div></div>');
       const [mark, words, then, lanes] = card.children, [far, road] = words.children, id = (s) => s && [s.kind, s.exit, s.turn, s.at].join(), sign = signs(step), value = written(distance);
-      html(mark, id(step), () => turnIcon(step, '8.8rem'));
+      once(mark, 'step', id(step), () => {
+        const first = !mark.firstChild;
+        mark.innerHTML = turnIcon(step, '8.8rem');
+        if (first || !this.awake) return;
+        arrive(mark, { x: 40, s: 0.8 }, { time: 0.5, bounce: 0.2, fade: 0.5 });
+        arrive(road, { x: 26 }, { time: 0.5, bounce: 0.08, delay: 50, fade: 0.6 });
+      });
       html(far, value, () => split(value));
       far.classList.toggle('say', distance < 20);
       show(road.children[0], !!sign.lead);
@@ -432,23 +460,33 @@ export class Home {
       return;
     }
     card.classList.remove('now');
-    const name = nav.destination?.name ?? '';
+    const { recap, after } = this.model, name = this.model.nameOf(nav.destination);
     const view = {
+      waiting: () => `<div class="mark">${icon('loader-circle', '6rem', 2.2).replace('class="', 'class="spin ')}</div><div class="words"><b class="far say wide">Position…</b><p class="road"></p></div>${close}`,
       computing: () => `<div class="mark">${icon('loader-circle', '6rem', 2.2).replace('class="', 'class="spin ')}</div><div class="words"><b class="far say wide">Calcul…</b><p class="road"></p></div>${close}`,
-      arrived: () => `<div class="mark good">${turnIcon({ kind: 'arrive' }, '7rem')}</div><div class="words"><b class="far say wide">Arrivé</b><p class="road"></p></div>${close}`,
+      arrived: () => `<div class="mark good">${turnIcon({ kind: 'arrive' }, '7rem')}</div><div class="words"><b class="far say wide">Arrivé</b><p class="road"></p></div>${close}${recap ? `<div class="recap">${[
+        [split(written(recap.meters)), 'parcourus'], [split(duration(recap.seconds)), 'de route'], [`${recap.average}<small>km/h</small>`, 'de moyenne'],
+      ].map(([value, label]) => `<div><b class="wide">${value}</b><span>${label}</span></div>`).join('')}</div>` : ''}${after ? `<button class="main-button go-blue onward" data-do="onward">${icon('navigation', '2.4rem', 2.4)}<span class="cut">Reprendre vers ${safe(this.model.nameOf(after))}</span></button>` : ''}`,
       failed: () => `<div class="mark bad">${icon('triangle-alert', '6rem', 2.1)}</div><div class="words"><p class="road" style="margin:0;-webkit-line-clamp:4;font-size:1.9rem"></p></div>`
         + `<div style="display:grid;gap:.8rem"><button class="close" data-do="retry" aria-label="Réessayer">${icon('refresh-cw', '2.3rem', 2.6)}</button>${close}</div>`,
     }[nav.phase];
     if (!view) return;
-    html(card, nav.phase + name + nav.error, view);
+    html(card, nav.phase + name + nav.error + !!recap + !!after, view);
     text(card.querySelector('.road'), nav.phase === 'failed' ? nav.error : name);
   }
 
   #dest() {
+    const { dest } = this.$, before = dest.firstElementChild;
+    this.#trip();
+    // Autre contenu dans le même bloc : il se pose, au lieu de remplacer l'ancien d'un coup.
+    if (before && this.awake && dest.firstElementChild !== before) [...dest.children].forEach((c, i) => arrive(c, { y: 22 }, { time: 0.45, bounce: 0.08, delay: i * 40, fade: 0.5 }));
+  }
+
+  #trip() {
     const { dest } = this.$, { model } = this, { nav, places, eta, fuel } = model, stop = `<button class="stop" data-do="stop" aria-label="Arrêter le trajet">${icon('x', '2.5rem', 2.8)}</button>`;
     if (nav.phase === 'guiding' && nav.progress) {
       const p = nav.progress, { seconds, delay } = model.arrival;
-      html(dest, 'guide', () => `<div class="trip"><div><b class="wide"></b><div class="left"><b></b><span></span></div></div>${stop}<div class="way"></div></div>`);
+      html(dest, 'guide', () => `<div class="trip" data-do="overview" role="button" aria-label="Voir tout le trajet"><div><b class="wide"></b><div class="left"><b></b><span></span></div></div>${stop}<div class="way"></div></div>`);
       text(dest.querySelector('.wide'), clock(model.time + seconds * 1000));
       const left = dest.querySelector('.left');
       text(left.children[0], duration(seconds));
@@ -494,8 +532,11 @@ export class Home {
       + '<button data-do="music"><div class="title cut"></div><div class="artist cut"></div></button><div class="bar"><i></i></div>'
       + `<div class="transport"><button data-do="previous" aria-label="Titre précédent">${icon('previous', '2.7rem')}</button><button class="main" data-do="play" aria-label="Lecture"></button><button data-do="next" aria-label="Titre suivant">${icon('next', '2.7rem')}</button></div></div></div>`);
     tunes.classList.toggle('playing', spotify.playing);
-    text(tunes.querySelector('.title'), t?.title ?? 'Rien en lecture');
+    roll(tunes.querySelector('.title'), t?.title ?? 'Rien en lecture', true);
     this.song();
+    once(tunes, 'song', t?.uri ?? '', () => {
+      if (this.awake) ['.title', '.artist'].forEach((s, i) => arrive(tunes.querySelector(s), { x: 30 }, { time: 0.5, bounce: 0.06, delay: i * 45, fade: 0.6 }));
+    });
     html(tunes.querySelector('.main'), String(spotify.playing), () => icon(spotify.playing ? 'pause' : 'play', '2.6rem'));
     const art = tunes.querySelector('.art');
     html(art, t?.art ?? 'none', () => artwork(t?.art, '4.4rem'));
@@ -508,7 +549,7 @@ export class Home {
       const t = spotify.track, line = this.panel.sung(), away = spotify.elsewhere ? `Joue sur ${spotify.device.name}` : '';
       box.querySelector('.bar i').style.transform = `scaleX(${t?.duration ? spotify.position() / t.duration : 0})`;
       const a = box.querySelector('.artist');
-      text(a, away || line || (t?.artist ?? 'Touche pour choisir'));
+      roll(a, away || line || (t?.artist ?? 'Touche pour choisir'), !line);
       a.classList.toggle('sung', !!line);
       a.classList.toggle('away1', !!away);
     }

@@ -12,7 +12,7 @@ import { CarMotion } from './motion.js';
 import { Navigator } from './navigator.js';
 import { gained } from './phrases.js';
 import { PlaceDetails } from './details.js';
-import { PlaceStore, wazeApp } from './places.js';
+import { PlaceStore, called, wazeApp } from './places.js';
 import { RoadMatcher } from './roads.js';
 import { travelTime } from './route.js';
 import { FUELS, FuelService, LimitService, WeatherService } from './services.js';
@@ -161,6 +161,11 @@ export class Model extends Emitter {
   /** Destination en cours dans Waze, pour y revenir d'un toucher. */
   wazeTrip = null;
   demo = false;
+  /** Compteur au départ du trajet guidé, puis son bilan une fois arrivé : { meters, seconds, average }. */
+  leg = null;
+  recap = null;
+  /** Arrêt en route : la destination à reprendre ensuite. */
+  after = null;
   /** Rend les routes dessinées autour d'une position. Posé par la carte. */
   around = () => [];
 
@@ -177,6 +182,10 @@ export class Model extends Emitter {
   #goal = null;
   #avoided = new Set();
   #cardsUntil = 0;
+  #resumed = null;
+  #leaving = 0;
+  /** Où l'arrivée a été annoncée : l'adresse exacte peut être bien plus loin, au milieu d'un parc ou d'un centre commercial. */
+  #parked = null;
 
   constructor() {
     super();
@@ -204,6 +213,7 @@ export class Model extends Emitter {
     this.nav.on('change progress', touch).on('route', (r, again) => this.#newRoute(r, again));
     this.nav.on('change', () => {
       if (!this.nav.route) this.#newRoute(null);
+      if (this.nav.phase === 'arrived') this.#arrived();
     });
     this.traffic.on('change', () => {
       this.#place();
@@ -214,6 +224,12 @@ export class Model extends Emitter {
     this.tilt.feed = (x, y, z) => this.gps.motion(x, y, z);
     this.spotify.on('track', () => this.lyrics.load(this.spotify.demo ? null : this.spotify.track)).on('link track state', touch);
     this.spotify.on('say', (t) => this.say(t));
+    this.spotify.on('queue', () => {
+      const n = this.spotify.demo ? null : this.spotify.queue[0];
+      if (!n) return;
+      this.lyrics.prepare({ uri: n.uri, title: n.title, artist: n.subtitle, album: '', duration: n.seconds });
+      if (n.art) new Image().src = n.art;
+    });
     this.lyrics.on('change', touch);
     this.settings.on('change', (key) => this.#changed(key));
     this.gps.adjust = +this.settings.adjust;
@@ -270,14 +286,11 @@ export class Model extends Emitter {
     const back = Navigator.pending();
     if (back && this.settings.guidance === 'opel') {
       // L'iPad avait fermé l'appli en plein trajet : le guidage reprend dès la première position.
-      const go = (f) => {
-        if (go.done || !f) return;
-        go.done = true;
-        this.nav.avoid = this.avoid;
-        this.nav.speaks = this.settings.voice;
-        this.nav.start(back, f);
-      };
-      this.gps.on('fix', go);
+      this.#resumed = store.get('leg');
+      this.after = store.get('after');
+      this.nav.avoid = this.avoid;
+      this.nav.speaks = this.settings.voice;
+      this.nav.start(back, this.gps.fix);
     }
   }
 
@@ -319,7 +332,7 @@ export class Model extends Emitter {
 
   /** L'écran reste allumé en roulant, pendant un guidage, et dix minutes après le dernier mouvement ou toucher. */
   async #awake() {
-    const want = this.nav.active || this.demo || this.time - Math.max(this.#moved, this.#touched) < 600000;
+    const want = ['waiting', 'computing', 'guiding'].includes(this.nav.phase) || this.demo || this.time - Math.max(this.#moved, this.#touched) < 600000;
     if (want === !!this.#lock || !navigator.wakeLock) return;
     if (!want) {
       this.#lock.release?.();
@@ -370,6 +383,21 @@ export class Model extends Emitter {
       if (r) this.car.follow(r.line, r.along, fix, false); else this.car.move(fix);
     }
     if (this.wazeTrip && distance(this.wazeTrip, fix) < 120) this.wazeTrip = null;
+    // Reparti sans fermer l'annonce d'arrivée : elle s'efface toute seule.
+    if (nav.phase === 'arrived' && gps.kmh > 15 && this.#parked && distance(this.#parked, fix) > 150) {
+      if (this.after) this.onward(); else nav.stop();
+    }
+  }
+
+  /** Arrivé : le trajet en trois chiffres, puis l'écran revient à la carte au bout d'une minute. */
+  #arrived() {
+    const { leg, trip } = this, meters = leg ? trip.meters - leg.meters : 0, rolling = leg ? trip.seconds - leg.seconds : 0;
+    this.recap = meters > 200 && rolling > 20 ? { meters, seconds: Math.max(60, (Date.now() - leg.time) / 1000), average: Math.round((meters / rolling) * 3.6) } : null;
+    this.#parked = this.here;
+    clearTimeout(this.#leaving);
+    // Simple arrêt : la suite du trajet attend, même si l'iPad ferme l'appli entre-temps.
+    if (this.after) store.set('going', { place: this.after, time: Date.now() });
+    else this.#leaving = setTimeout(() => this.nav.phase === 'arrived' && this.nav.stop(), 60000);
   }
 
   #keep(fix) {
@@ -392,6 +420,13 @@ export class Model extends Emitter {
     // Simple changement de route vers la même adresse : ce qui a déjà été dit n'est pas répété.
     if (this.nav.destination !== this.#goal) this.alerts.reset();
     this.#goal = this.nav.destination;
+    if (route && !again) {
+      // Trajet repris après une fermeture de l'appli : il garde son vrai départ.
+      const old = this.#resumed, { meters, seconds } = this.trip;
+      this.leg = old && old.meters <= meters && Date.now() - old.time < 43200000 ? old : { meters, seconds, time: Date.now() };
+      this.#resumed = this.recap = null;
+      if (!this.demo) store.set('leg', this.leg);
+    }
     this.#place();
     this.emit('route', route);
     // À l'arrêt, on montre d'abord tout le trajet. En roulant, la prochaine consigne passe avant le spectacle.
@@ -475,8 +510,11 @@ export class Model extends Emitter {
   }
 
   /** Guidage dans Opel Dash : la carte porte le tracé. */
-  guide(place) {
+  guide(place, after = null) {
+    if (this.demo) this.emit('stopDemo');
     this.wazeTrip = null;
+    this.after = after;
+    if (after) store.set('after', after); else store.remove('after');
     this.#avoided.clear();
     this.nav.avoid = this.avoid;
     this.nav.speaks = this.settings.voice;
@@ -484,10 +522,29 @@ export class Model extends Emitter {
     this.emit('recenter');
   }
 
+  /** Comment tu appelles ce lieu : « Maison » plutôt que son numéro de rue. */
+  nameOf(place) { return called((place && this.places.at(place)) ?? place); }
+
   goTo(id) {
     const p = this.places.find(id);
-    if (p) this.go({ ...p, name: p.name }); else this.emit('ask', id);
+    if (p) this.go(p); else this.emit('ask', id);
   }
+
+  /** Arrêt en route : on y passe d'abord, puis le trajet reprend vers la destination de départ. */
+  stopBy(place) {
+    const to = this.after ?? this.nav.destination;
+    if (this.demo || !to || this.nav.phase !== 'guiding') {
+      this.go(place);
+      return;
+    }
+    this.places.remember(place);
+    this.emit('close');
+    this.guide(place, to);
+    this.say(`Arrêt ajouté. Ensuite : ${this.nameOf(to)}`);
+  }
+
+  /** L'arrêt est fini : on reprend la route prévue. */
+  onward() { if (this.after) this.guide(this.after); }
 
   /** Ouvre l'appli Waze ; si l'iPad ne l'ouvre pas, on propose une autre porte. */
   openWaze(place = this.wazeTrip) {
@@ -501,7 +558,8 @@ export class Model extends Emitter {
   }
 
   stopGuidance() {
-    this.wazeTrip = null;
+    this.wazeTrip = this.after = null;
+    store.remove('after');
     if (this.demo) this.emit('stopDemo');
     this.nav.stop();
     this.touch();

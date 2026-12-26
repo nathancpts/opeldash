@@ -11,7 +11,7 @@ const SHORT = {
 };
 
 export class Navigator extends Emitter {
-  /** idle, computing, guiding, arrived, failed. */
+  /** idle, waiting (position pas encore trouvée), computing, guiding, arrived, failed. */
   phase = 'idle';
   error = null;
   destination = null;
@@ -46,7 +46,8 @@ export class Navigator extends Emitter {
     this.stop();
     this.destination = place;
     if (!fix) {
-      this.#set('failed', 'Position GPS pas encore trouvée. Réessaie dans un instant.');
+      // L'iPad cherche encore où il est : le trajet part tout seul dès qu'il le sait.
+      this.#set('waiting');
       return;
     }
     this.#fix = fix;
@@ -110,6 +111,7 @@ export class Navigator extends Emitter {
 
   update(fix) {
     this.#fix = fix;
+    if (this.phase === 'waiting') this.start(this.destination, fix);
     if (this.phase !== 'guiding') return;
     const { line } = this.route;
     const m = line.match(fix, { course: fix.course, near: this.progress?.along ?? null });

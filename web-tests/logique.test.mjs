@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { RouteLine, bearing, compass, decodePolyline6, delta, distance, offset } from '../web/js/geo.js';
 import { HORIZON, PARIS, isNight, sunAltitude, sunDay } from '../web/js/sun.js';
-import { clock, decimal, duration, price, spoken, written, Queue } from '../web/js/base.js';
+import { clock, decimal, duration, price, spoken, store, written, Queue } from '../web/js/base.js';
 import { LocationService } from '../web/js/location.js';
 import { SpeedFilter } from '../web/js/speed.js';
 import { Alerts, KINDS, detailOf, skyAlert, titleOf } from '../web/js/alerts.js';
@@ -20,7 +20,8 @@ import { Navigator } from '../web/js/navigator.js';
 import { inMeters, manoeuvre, warning } from '../web/js/phrases.js';
 import { bestVoice, openPack } from '../web/js/voice.js';
 import { base64url, pickDevice, readAlbums, readPlayer, readPlaylists, readQueue, readRecent, readSearch } from '../web/js/spotify.js';
-import { lineAt, parseLyrics, simplified } from '../web/js/lyrics.js';
+import { packUp, unpack } from '../web/js/transfer.js';
+import { bestLyrics, lineAt, parseLyrics, simplified } from '../web/js/lyrics.js';
 import { reliefZoom } from '../web/js/map-relief.js';
 import { RoadMatcher } from '../web/js/roads.js';
 import { mapStyle, roadColors } from '../web/js/map-style.js';
@@ -432,8 +433,25 @@ test('guidage : recalcul quand on quitte la route, message sans réseau', async 
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(off.phase, 'failed');
   assert.match(off.error, /connexion/);
-  off.start({ name: 'X', lat: 1, lon: 1 }, null);
-  assert.match(off.error, /GPS/);
+});
+
+test('guidage : demandé avant que l’iPad ait trouvé sa position, il part tout seul ensuite', async () => {
+  const route = demoRoute(), nav = new Navigator({ say() {}, stop() {} }, { keep: false, find: async () => route }), X = { name: 'X', lat: 48.8583, lon: 2.2945 };
+  nav.start(X, null);
+  assert.equal(nav.phase, 'waiting');
+  assert.ok(nav.active);
+  nav.update(fix(route.line.position(0)));
+  assert.equal(nav.phase, 'computing');
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(nav.phase, 'guiding');
+  assert.equal(nav.destination, X);
+});
+
+test('tracé : ce qu’il reste à faire commence à la voiture et finit à l’arrivée', () => {
+  const { line } = demoRoute(), rest = line.rest(1200);
+  assert.ok(distance(rest[0], line.position(1200)) < 1);
+  assert.deepEqual(rest.at(-1), line.points.at(-1));
+  assert.ok(rest.length < line.points.length);
 });
 
 test('voix enregistrées : chaque consigne devient une suite de morceaux', () => {
@@ -652,4 +670,37 @@ test('voies au sol : la bonne voie, et rien quand toutes conviennent', () => {
   assert.equal(readLanes([{ directions: 2, active: 2 }, { directions: 2, active: 2 }]), null);
   assert.equal(readLanes([{ directions: 10 }, { directions: 2 }]), null, 'aucune voie indiquée : on ne devine pas');
   assert.equal(readLanes(undefined), null);
+});
+
+test('paroles : la bonne version, même écrite autrement, sinon le texte simple', () => {
+  const t = { title: 'Nuit claire - Remastered 2011', artist: 'Les Passagers, Invité', duration: 200 }, lrc = '[00:01.00] un';
+  const r = (o) => ({ trackName: 'Nuit claire', artistName: 'Les Passagers', duration: 201, syncedLyrics: lrc, plainLyrics: 'un\ndeux', ...o });
+  assert.deepEqual(bestLyrics([r({ duration: 260 }), r({ duration: 202 }), r({ artistName: 'Autre groupe', duration: 200 })], t).lines, [{ time: 1, text: 'un' }]);
+  assert.equal(bestLyrics([r({ artistName: 'Autre groupe' })], t), null, 'un autre artiste ne convient pas');
+  assert.equal(bestLyrics([r({ trackName: 'Tout autre titre' })], t), null);
+  const still = bestLyrics([r({ syncedLyrics: null })], t);
+  assert.ok(still.still && still.lines.length === 2 && still.lines[0].time === null);
+  assert.ok(bestLyrics([r({ duration: 230 })], t).still, 'version trop différente : le texte, sans les temps');
+  assert.ok(bestLyrics([r({ syncedLyrics: null, plainLyrics: null, instrumental: true })], t).instrumental);
+  assert.ok(!bestLyrics([r({ syncedLyrics: null }), r({ trackName: 'Nuit claire (feat. Invité)', duration: 203 })], t).still, 'les paroles minutées d’abord');
+});
+
+test('réglages copiés puis repris dans une nouvelle installation, sans ce qui ne vaut que pour l’ancienne', () => {
+  store.set('saved', [{ id: 'x', label: 'Chez Léa — café ☕', lat: 48.1, lon: 2.2 }]);
+  store.set('set.paint', 'blue');
+  store.set('trip', { when: 1, meters: 5 });
+  store.set('leg', { meters: 1 });
+  const text = packUp();
+  assert.match(text, /^OPELDASH1:[A-Za-z0-9+/=]+$/);
+  assert.ok(!text.includes('Léa'), 'rien de lisible en clair');
+  for (const k of store.keys()) store.remove(k);
+  assert.deepEqual(store.keys(), []);
+  assert.equal(unpack('n’importe quoi'), 0);
+  assert.equal(unpack('OPELDASH1:%%%'), 0);
+  assert.equal(unpack(null), 0);
+  assert.ok(unpack('  ' + text.slice(0, 30) + '\n' + text.slice(30) + ' ') >= 2, 'un retour à la ligne ajouté par le presse-papiers ne gêne pas');
+  assert.equal(store.get('saved')[0].label, 'Chez Léa — café ☕');
+  assert.equal(store.get('set.paint'), 'blue');
+  assert.equal(store.get('trip'), null);
+  assert.equal(store.get('leg'), null);
 });

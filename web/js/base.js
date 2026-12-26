@@ -49,6 +49,14 @@ export const store = {
     try { area?.removeItem('od.' + key); } catch { /* rien à retirer */ }
     spare.delete(key);
   },
+  /** Tous les noms retenus. */
+  keys() {
+    const found = new Set(spare.keys());
+    try {
+      for (let i = 0; i < (area?.length ?? 0); i++) if (area.key(i).startsWith('od.')) found.add(area.key(i).slice(3));
+    } catch { /* mémoire fermée */ }
+    return [...found];
+  },
 };
 
 export class HttpError extends Error {
