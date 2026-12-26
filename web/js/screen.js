@@ -23,6 +23,8 @@ export class ScreenGuard {
   #known = {};
   #changes = 0;
   #last = -Infinity;
+  #calm = 0;
+  #pause = 10000;
 
   /** `standalone` : ouverte depuis l'écran d'accueil. `changed` : la place disponible a changé. */
   constructor({ standalone, changed = () => {} }) {
@@ -44,24 +46,32 @@ export class ScreenGuard {
     if (!this.standalone || this.typing || document.hidden) return;
     // La page a été poussée par le clavier : elle revient à sa place.
     if (scrollX || scrollY) scrollTo(0, 0);
-    const width = Math.round(innerWidth), base = document.documentElement.clientHeight, key = `${width}x${base}`;
+    const root = document.documentElement, width = Math.round(innerWidth), base = root.clientHeight, page = root.offsetHeight, key = `${width}x${base}`;
     this.#seen[width] = Math.max(this.#seen[width] ?? 0, base);
+    const expected = expectedHeight(width, this.#seen, screen);
+    // La page remplit l'écran et se voit en entier : tout va bien, quoi que l'iPad annonce d'autre.
+    if (this.lack && Math.abs(expected - page) < 5 && innerHeight >= page - 4) return;
     let known = this.#known[key];
     if (!known) {
-      const expected = expectedHeight(width, this.#seen, screen);
-      known = this.#known[key] = { lack: isShort(base, expected) ? Math.round(expected - base) : 0, since: now };
+      known = this.#known[key] = { lack: isShort(base, expected) ? Math.round(expected - base) : 0, since: now, waits: 0 };
     } else if (known.lack && !known.sure && this.lack === known.lack && now - known.since > 900) {
-      // La page est allongée depuis une seconde. Si l'iPad n'en montre pas plus, c'est que la fenêtre est vraiment plus petite.
-      known.sure = true;
-      if (innerHeight < base + known.lack - 4) known.lack = 0;
+      // La page est allongée : l'iPad en montre-t-il plus ? Au démarrage, il met parfois plusieurs secondes à le dire.
+      // S'il n'en montre toujours pas plus après six vérifications, c'est que la fenêtre est vraiment plus petite.
+      known.since = now;
+      if (innerHeight >= base + known.lack - 4) known.sure = true;
+      else if (++known.waits > 5) Object.assign(known, { sure: true, lack: 0 });
     }
     if (known.lack === this.lack) return;
-    // Dernière sécurité : trois changements d'affilée, et l'écran ne bouge plus. Mieux vaut une petite bande qu'un écran qui saute.
-    this.#changes = now - this.#last < 6000 ? this.#changes + 1 : 1;
+    // Dernière sécurité : si l'iPad change d'avis sans arrêt, on attend de plus en plus longtemps avant de le suivre.
+    if (now < this.#calm) return;
+    this.#changes = now - this.#last < 6000 + this.#pause ? this.#changes + 1 : 1;
     this.#last = now;
-    if (this.#changes > 3) return;
+    if (this.#changes > 2) {
+      this.#calm = now + this.#pause;
+      this.#pause *= 5;
+    }
     this.lack = known.lack;
-    document.documentElement.style.setProperty('--lack', this.lack + 'px');
+    root.style.setProperty('--lack', this.lack + 'px');
     this.changed();
   }
 }

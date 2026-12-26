@@ -735,23 +735,25 @@ test('vue autoroute : après une longue ligne droite seulement, et elle s’effa
 test('Hauteur de l’écran : la page s’allonge une fois, et rien ne saute', async () => {
   const { ScreenGuard } = await import('../web/js/screen.js');
   /** Faux iPad. `base` : la hauteur que la page croit avoir. `view` : la hauteur réelle de la fenêtre. `follows` : cas du pire, la première suit la page. */
-  const run = (base, view, { follows = false, seconds = 60 } = {}) => {
-    let lack = 0, moves = 0;
-    const root = { style: { setProperty: (_, v) => { lack = parseFloat(v); } }, get clientHeight() { return follows ? base + lack : base; } };
+  const run = (base, view, { follows = false, seconds = 60, late = 0, moody = false } = {}) => {
+    let lack = 0, moves = 0, clock = 0;
+    const root = { style: { setProperty: (_, v) => { lack = parseFloat(v); } }, get clientHeight() { return moody && clock % 2 ? view : follows ? base + lack : base; }, get offsetHeight() { return (moody && clock % 2 ? view : base) + lack; } };
     const set = { document: { documentElement: root, activeElement: null, hidden: false, addEventListener() {} }, screen: { width: 820, height: 1180 }, innerWidth: 1180, scrollX: 0, scrollY: 0, addEventListener() {}, scrollTo() {} };
     for (const k in set) Object.defineProperty(globalThis, k, { value: set[k], configurable: true, writable: true });
     // Comme sur l'iPad : la hauteur annoncée ne dépasse ni la page, ni la fenêtre.
-    Object.defineProperty(globalThis, 'innerHeight', { get: () => Math.min(view, base + lack), configurable: true });
+    Object.defineProperty(globalThis, 'innerHeight', { get: () => Math.min(view, base + (clock < late ? 0 : lack)), configurable: true });
     const guard = new ScreenGuard({ standalone: true, changed: () => { moves++; } });
-    for (let s = 1; s <= seconds; s++) guard.check(performance.now() + s * 1000);
+    for (clock = 1; clock <= seconds; clock++) guard.check(performance.now() + clock * 1000);
     return [guard.lack, moves];
   };
   assert.deepEqual(run(788, 820), [32, 1], 'page trop courte : allongée une seule fois');
+  assert.deepEqual(run(788, 820, { late: 5 }), [32, 1], 'l’iPad tarde à le confirmer au démarrage : on ne revient pas en arrière');
   assert.deepEqual(run(820, 820), [0, 0], 'page à la bonne hauteur : rien ne bouge');
   assert.deepEqual(run(788, 788), [0, 2], 'fenêtre vraiment plus petite : un essai, puis plus rien');
   assert.deepEqual(run(700, 700), [0, 0], 'petite fenêtre : rien ne bouge');
-  const [last, moves] = run(788, 820, { follows: true });
-  assert.ok(last === 32 && moves <= 3, 'même si l’iPad se contredit, l’écran se fige');
+  assert.deepEqual(run(788, 820, { follows: true }), [32, 1], 'la page remplit l’écran : ce que l’iPad annonce d’autre ne compte plus');
+  // Un iPad qui changerait d'avis chaque seconde pendant cinq minutes : l'écran ne le suit presque pas.
+  assert.ok(run(788, 820, { seconds: 300, moody: true })[1] <= 6, 'même si l’iPad se contredit sans arrêt, l’écran reste calme');
 });
 
 test('voiture sur la carte : elle grandit avec les rues, et n’est jamais plus petite qu’en vrai', async () => {
