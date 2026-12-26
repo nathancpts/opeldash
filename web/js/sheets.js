@@ -14,6 +14,7 @@ import { MARKS, SLOTS, markFor, searchPlaces, wazeWeb } from './places.js';
 import { travelTime } from './route.js';
 import { FUELS, byPrice } from './services.js';
 import { VERSION } from './version.js';
+import { VOICES } from './voice.js';
 
 const price = (v) => decimal(v, 3) + ' €';
 
@@ -377,6 +378,12 @@ export class Sheets {
     else if (hit('paste')) {
       const f = this.root.querySelector('input[type="password"]');
       navigator.clipboard?.readText?.().then((t) => { f.value = t.trim(); }, () => model.say('Colle avec un appui long dans la case'));
+    } else if ((b = hit('sample'))) {
+      b.classList.add('busy');
+      model.sample().then((ok) => {
+        b.classList.remove('busy');
+        if (!ok) model.say('La voix se télécharge encore, réessaie dans un instant');
+      });
     } else if (hit('unplug')) model.traffic.forget();
     else if (hit('ungoogle')) {
       model.details.forget();
@@ -459,8 +466,13 @@ const ROOMS = {
     title: 'Trajet', icon: 'navigation', color: 'c-violet',
     view: (u, m) => `<h3>Guidage</h3><div class="group">
       ${u.row('route', 'c-violet', 'Guidage', m.settings.guidance === 'waze' ? 'Waze s’ouvre en plein écran' : 'Sur cet écran, avec la carte', u.pick('guidance', [['opel', 'Opel Dash'], ['waze', 'Waze']]))}
-      ${u.row('volume-2', 'c-teal', 'Voix', '', u.toggle('voice'))}
-      ${u.row('user', 'c-blue', 'Débit de la voix', '', u.pick('speech', [['slow', 'Lent'], ['normal', 'Normal'], ['fast', 'Rapide']]))}</div>
+</div>
+      <h3>Voix</h3><div class="group">
+      ${u.row('volume-2', 'c-teal', 'Consignes à voix haute', '', u.toggle('voice'))}
+      ${m.settings.voice ? `${u.tall('user', 'c-blue', 'Qui parle', '', `<div class="duo">${u.pick('narrator', Object.entries(VOICES))}<button data-sample>Écouter</button></div>`)}
+      ${u.row('gauge', 'c-violet', 'Débit', '', u.pick('speech', [['slow', 'Lent'], ['normal', 'Normal'], ['fast', 'Rapide']]))}
+      ${u.row('audio-lines', 'c-amber', 'Voix plus forte', 'Pour passer au-dessus de la musique', u.toggle('loud'))}` : ''}</div>
+      <p class="foot">Aucun son ? Coupe le mode silencieux de l’iPad dans le centre de contrôle.</p>
       <h3>Éviter</h3><div class="group">
       ${u.row('euro', 'c-amber', 'Les péages', '', u.toggle('avoidTolls'))}
       ${u.row('car', 'c-red', 'Les autoroutes', '', u.toggle('avoidHighways'))}

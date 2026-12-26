@@ -96,6 +96,11 @@ export class Queue {
   }
 }
 
+/** Distances que l'on dit à voix haute, en mètres : ce sont aussi celles des voix enregistrées. */
+export const DISTANCES = [50, 100, 150, 200, 250, 300, 400, 500, 600, 700, 800, 900, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 15000, 20000, 25000, 30000, 40000, 50000, 75000, 100000, 150000, 200000];
+export const nearest = (list, v) => list.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
+export const roundDistance = (meters) => nearest(DISTANCES, meters);
+
 const hour = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
 /** « 14:32 » */
 export const clock = (time) => hour.format(time);
@@ -117,14 +122,12 @@ export function written(meters) {
   return km < 9.95 ? decimal(km, 1) + ' km' : Math.round(km) + ' km';
 }
 
-/** « Dans 300 mètres », « Dans 1,2 kilomètre » */
+/** « Dans 300 mètres », « Dans 1 kilomètre et demi » : arrondi comme on le dit. */
 export function spoken(meters) {
-  if (meters >= 975) {
-    const km = Math.round(meters / 100) / 10;
-    return `Dans ${String(km).replace('.', ',')} kilomètre${km >= 2 ? 's' : ''}`;
-  }
-  const step = meters > 300 ? 100 : 50;
-  return `Dans ${Math.max(step, Math.round(meters / step) * step)} mètres`;
+  const m = roundDistance(meters);
+  if (m < 1000) return `Dans ${m} mètres`;
+  const km = Math.floor(m / 1000);
+  return `Dans ${km} kilomètre${km > 1 ? 's' : ''}${m % 1000 ? ' et demi' : ''}`;
 }
 
 /** « 23 min », « 1 h 05 » */

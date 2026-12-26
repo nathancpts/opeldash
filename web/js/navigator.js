@@ -1,6 +1,7 @@
 // Guidage intégré : itinéraire, prochaine manœuvre, voix, recalcul si on quitte la route.
 import { Emitter, spoken, store } from './base.js';
 import { distance } from './geo.js';
+import { inMeters, manoeuvre, then } from './phrases.js';
 import { findRoute, sentence } from './route.js';
 
 const SHORT = {
@@ -123,7 +124,7 @@ export class Navigator extends Emitter {
       this.progress = null;
       if (this.#keep) store.remove('going');
       this.#set('arrived');
-      this.#say('Vous êtes arrivé');
+      this.#say('Vous êtes arrivé', ['arrived']);
       return;
     }
     this.#apply(m.along);
@@ -167,7 +168,7 @@ export class Navigator extends Emitter {
   async #compute(fix, again) {
     const turn = ++this.#turn;
     this.#busy = true;
-    if (again) this.#say('Recalcul');
+    if (again) this.#say('Recalcul de l’itinéraire', ['recalc']);
     let route = null, offline = false;
     try {
       route = await this.#find(fix, this.destination, { course: fix.speed > 2 ? fix.course : null, avoid: this.avoid, blocked: this.#blocked });
@@ -194,33 +195,41 @@ export class Navigator extends Emitter {
     this.emit('route', route);
     this.emit('change');
     const p = this.progress;
-    if (!again) this.#say(`C’est parti. ${spoken(p.distance)}, ${lower(sentence(p.step))}`);
-    else if (p.distance > 60) this.#say(`${spoken(p.distance)}, ${lower(sentence(p.step))}`);
+    const first = `${spoken(p.distance)}, ${lower(sentence(p.step))}`, parts = this.#parts(p, true);
+    if (!again) this.#say(`C’est parti. ${first}`, parts && ['go', ...parts]);
+    else if (p.distance > 60) this.#say(first, parts);
   }
 
-  // Plus on roule vite, plus on prévient tôt.
+  /** « Dans 300 mètres, » « tournez à gauche. » « A 86. » « Direction Lille. » */
+  #parts(p, full) {
+    const turn = manoeuvre(p.step, this.#voice?.has ?? (() => false), full);
+    return turn && [inMeters(p.distance), ...turn];
+  }
+
+  // Plus on roule vite, plus on prévient tôt. La rue et la direction ne sont dites qu'à la première annonce.
   #announce(speed) {
     const p = this.progress, { step, next } = p, i = p.index;
     const far = Math.max(300, speed * 26), near = Math.max(90, speed * 11), now = Math.max(24, speed * 3.4);
-    const once = (tag, text) => {
+    const once = (tag, text, parts) => {
       if (this.#said.has(i + tag)) return;
       this.#said.add(i + tag);
-      this.#say(text);
+      this.#say(text, parts);
     };
     if (p.distance <= now) {
       this.#said.add(i + 'near').add(i + 'far');
-      const then = next && SHORT[next.kind];
-      once('now', then ? `${sentence(step)}, puis ${then}` : sentence(step));
+      const after = next && SHORT[next.kind], turn = manoeuvre(step, this.#voice?.has ?? (() => false));
+      once('now', after ? `${sentence(step, false)}, puis ${after}` : sentence(step, false), turn && [...turn, ...(after ? [then(next.kind)] : [])]);
     } else if (p.distance <= near) {
+      const full = !this.#said.has(i + 'far');
       this.#said.add(i + 'far');
-      once('near', `${spoken(p.distance)}, ${lower(sentence(step))}`);
+      once('near', `${spoken(p.distance)}, ${lower(sentence(step, full))}`, this.#parts(p, full));
     } else if (p.distance <= far && p.distance > near * 1.6) {
-      once('far', `${spoken(p.distance)}, ${lower(sentence(step))}`);
+      once('far', `${spoken(p.distance)}, ${lower(sentence(step))}`, this.#parts(p, true));
     }
   }
 
-  #say(text) {
-    if (this.speaks) this.#voice?.say(text);
+  #say(text, parts = null) {
+    if (this.speaks) this.#voice?.say(text, { parts });
     this.emit('say', text);
   }
 

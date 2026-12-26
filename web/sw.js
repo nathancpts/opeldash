@@ -5,6 +5,7 @@ const FILES = [];
 
 const APP = 'opeldash-' + VERSION;
 const TILES = 'opeldash-tuiles';
+const VOICES = 'opeldash-voix';
 const MAX_TILES = 900;
 
 self.addEventListener('install', (e) => {
@@ -23,7 +24,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     // La version d'avant reste rangée : un écran déjà ouvert, en route, continue avec ses propres fichiers.
-    const past = (await caches.keys()).filter((n) => n.startsWith('opeldash-') && n !== APP && n !== TILES);
+    const past = (await caches.keys()).filter((n) => n.startsWith('opeldash-') && n !== APP && n !== TILES && n !== VOICES);
     for (const name of past.slice(0, -1)) await caches.delete(name);
     await self.clients.claim();
   })());
@@ -44,6 +45,19 @@ async function tile(request) {
   return fresh;
 }
 
+/** Voix du guidage : téléchargée une fois, gardée d'une version à l'autre. Une nouvelle prise remplace l'ancienne. */
+async function voice(request) {
+  const cache = await caches.open(VOICES), kept = await cache.match(request);
+  if (kept) return kept;
+  const fresh = await fetch(request);
+  if (fresh.ok) {
+    const name = request.url.replace(/-\d+\.bin$/, '');
+    for (const k of await cache.keys()) if (k.url.startsWith(name + '-')) await cache.delete(k);
+    await cache.put(request, fresh.clone());
+  }
+  return fresh;
+}
+
 self.addEventListener('fetch', (e) => {
   const { request } = e, url = new URL(request.url);
   if (request.method !== 'GET') return;
@@ -53,6 +67,10 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (url.origin !== location.origin || !FILES.length) return;
+  if (/\/voices\/[\w-]+\.bin$/.test(url.pathname)) {
+    e.respondWith(voice(request));
+    return;
+  }
   e.respondWith((async () => {
     const kept = await (await caches.open(APP)).match(request, { ignoreSearch: true });
     return kept ?? await caches.match(request, { ignoreSearch: true }) ?? fetch(request);

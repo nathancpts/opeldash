@@ -17,7 +17,8 @@ import { byPrice, pickRoad, readStations, readWeather, skyIcon, tidy } from '../
 import { mergeResults, readBan, readPhoton, wazeApp, wazeWeb } from '../web/js/places.js';
 import { article, readRoute, roadName, sentence, signs } from '../web/js/route.js';
 import { Navigator } from '../web/js/navigator.js';
-import { bestVoice } from '../web/js/voice.js';
+import { inMeters, manoeuvre, warning } from '../web/js/phrases.js';
+import { bestVoice, openPack } from '../web/js/voice.js';
 import { base64url, pickDevice, readAlbums, readPlayer, readPlaylists, readQueue, readRecent, readSearch } from '../web/js/spotify.js';
 import { lineAt, parseLyrics, simplified } from '../web/js/lyrics.js';
 import { reliefZoom } from '../web/js/map-relief.js';
@@ -77,7 +78,7 @@ test('soleil à Paris le 26 décembre 2026', () => {
 
 test('écriture des distances et des durées', () => {
   assert.deepEqual([8, 43, 247, 980, 1234, 9960, 23400].map(written), ['Maintenant', '40 m', '250 m', '1,0 km', '1,2 km', '10 km', '23 km']);
-  assert.deepEqual([60, 320, 1000, 1240, 2500].map(spoken), ['Dans 50 mètres', 'Dans 300 mètres', 'Dans 1 kilomètre', 'Dans 1,2 kilomètre', 'Dans 2,5 kilomètres']);
+  assert.deepEqual([60, 320, 1000, 1240, 2500, 12000].map(spoken), ['Dans 50 mètres', 'Dans 300 mètres', 'Dans 1 kilomètre', 'Dans 1 kilomètre', 'Dans 2 kilomètres et demi', 'Dans 10 kilomètres']);
   assert.deepEqual([20, 1390, 3900].map(duration), ['1 min', '23 min', '1 h 05']);
   assert.equal(price(1.619), '1,619 €');
   assert.equal(decimal(12.44), '12,4');
@@ -410,10 +411,10 @@ test('guidage de bout en bout sur un vrai trajet', async () => {
   }
   assert.equal(nav.phase, 'arrived');
   assert.match(said[0], /^C’est parti\. Dans 250 mètres, au rond-point, prenez la troisième sortie, avenue Montaigne$/);
-  assert.ok(said.includes("Tournez à gauche, place de l'Alma"));
+  assert.ok(said.includes('Tournez à gauche'), 'au moment de tourner, la consigne est courte');
   assert.ok(said.some((s) => /^Dans \d+ mètres, tournez à droite, quai Branly$/.test(s)));
   assert.equal(said.at(-1), 'Vous êtes arrivé');
-  assert.equal(new Set(said).size, said.length, 'aucune annonce répétée');
+  assert.ok(said.every((t, i) => t !== said[i - 1]), 'aucune annonce répétée');
 });
 
 test('guidage : recalcul quand on quitte la route, message sans réseau', async () => {
@@ -433,6 +434,26 @@ test('guidage : recalcul quand on quitte la route, message sans réseau', async 
   assert.match(off.error, /connexion/);
   off.start({ name: 'X', lat: 1, lon: 1 }, null);
   assert.match(off.error, /GPS/);
+});
+
+test('voix enregistrées : chaque consigne devient une suite de morceaux', () => {
+  const known = new Set(['m:15', 'm:20', 'ex:12', 'rb:3', 'r:A86', 'to:lille', 'to:porte-de-saint-cloud', 'to:aeroport-charles-de-gaulle', 'to:paris', 'to:nantes']), has = (id) => known.has(id);
+  assert.deepEqual(manoeuvre({ clip: 'm:15', road: 'rue de Rivoli' }, has, true), ['m:15'], 'une rue inconnue est tue, pas inventée');
+  assert.deepEqual(manoeuvre({ clip: 'ex:12', road: 'A86', toward: 'Lille, Amiens' }, has, true), ['ex:12', 'r:A86', 'to:lille']);
+  assert.deepEqual(manoeuvre({ clip: 'ex:12', road: 'A86', toward: 'Lille' }, has), ['ex:12'], 'au moment de tourner, court');
+  assert.deepEqual(manoeuvre({ clip: 'm:20', road: null, toward: 'Paris - Porte de Saint Cloud' }, has, true), ['m:20', 'to:porte-de-saint-cloud'], 'le plus précis');
+  assert.deepEqual(manoeuvre({ clip: 'm:20', road: null, toward: 'Charles de Gaulle' }, has, true).at(-1), 'to:aeroport-charles-de-gaulle');
+  assert.equal(manoeuvre({ clip: 'm:99' }, has), null, 'sans enregistrement, la voix de l’iPad prend le relais');
+  assert.deepEqual([340, 1240, 1300, 12000].map(inMeters), ['d:300', 'd:1000', 'd:1500', 'd:10000']);
+  assert.deepEqual(warning('Accident', { distance: 1480, delay: 380 }), ['a:accident', 'D:1500', 'late:6']);
+  assert.deepEqual(warning('Route barrée', { distance: 200, delay: 0, close: true }), ['a:route-barree', 'near']);
+  const table = JSON.stringify({ 'd:50': [0, 2], go: [2, 3] }), text = new TextEncoder().encode(table), file = new Uint8Array(4 + text.length + 5);
+  new DataView(file.buffer).setUint32(0, text.length, true);
+  file.set(text, 4);
+  file.set([1, 2, 3, 4, 5], 4 + text.length);
+  const pack = openPack(file.buffer);
+  assert.ok(pack.has('go') && !pack.has('toString'));
+  assert.deepEqual([...new Uint8Array(pack.bytes('go'))], [3, 4, 5]);
 });
 
 test('voix : la meilleure voix française', () => {
@@ -542,7 +563,7 @@ test('alertes : une à la fois, deux annonces, puis elle s’en va', () => {
   assert.equal(a.ahead.length, 3);
   at(1500);
   assert.equal(a.current.kind, 'accident', 'le plus grave parle pour les autres');
-  assert.match(said[0], /^Accident dans 1,7 kilomètre\.$/);
+  assert.equal(said[0], 'Accident dans 1 kilomètre et demi.');
   at(1600);
   assert.equal(said.length, 1);
   now += 12000;

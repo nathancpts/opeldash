@@ -1,6 +1,6 @@
 // Cœur de l'appli : relie le GPS, la carte, le guidage, la musique et les réglages.
 import { Alerts } from './alerts.js';
-import { Emitter, duration, store } from './base.js';
+import { Emitter, duration, store, wait } from './base.js';
 import { CARDS } from './cards.js';
 import { Chime } from './chime.js';
 import { GAUGES } from './draw.js';
@@ -9,6 +9,7 @@ import { LocationService } from './location.js';
 import { LyricsService } from './lyrics.js';
 import { CarMotion } from './motion.js';
 import { Navigator } from './navigator.js';
+import { gained } from './phrases.js';
 import { PlaceDetails } from './details.js';
 import { PlaceStore, wazeApp } from './places.js';
 import { RoadMatcher } from './roads.js';
@@ -19,7 +20,7 @@ import { PARIS, isNight, sunDay } from './sun.js';
 import { TiltService } from './tilt.js';
 import { RouteGrid, TrafficService, aheadOnRoad, delayAhead, placeOnRoute } from './traffic.js';
 import { TripMeter } from './trip.js';
-import { Voice } from './voice.js';
+import { VOICES, Voice } from './voice.js';
 
 const YES = [true, [false, true]], NO = [false, [false, true]];
 /** Trois widgets au plus : au-delà, on ne lit plus la route. */
@@ -46,7 +47,9 @@ const SETTINGS = {
   avoidHighways: NO,
   avoidFerries: NO,
   voice: YES,
+  narrator: ['lea', Object.keys(VOICES)],
   speech: ['normal', ['slow', 'normal', 'fast']],
+  loud: NO,
   fuel: ['e10', Object.keys(FUELS)],
   // Alertes
   flow: YES,
@@ -211,8 +214,26 @@ export class Model extends Emitter {
     this.lyrics.on('change', touch);
     this.settings.on('change', (key) => this.#changed(key));
     this.gps.adjust = +this.settings.adjust;
-    this.voice.rate = RATES[this.settings.speech];
+    this.#speech();
     this.#light();
+  }
+
+  #speech() {
+    const { narrator, speech, loud } = this.settings;
+    // Un enregistrement ralenti ou accéléré change de ton : on reste mesuré.
+    this.voice.rate = narrator === 'ipad' ? RATES[speech] : { slow: 0.94, normal: 1, fast: 1.08 }[speech];
+    this.voice.loud = loud;
+    this.voice.use(narrator);
+  }
+
+  /** « Écouter » : la voix choisie dit une phrase. Rend faux si ses enregistrements ne sont pas encore là. */
+  async sample() {
+    const { voice } = this, wanted = this.settings.narrator;
+    voice.unlock();
+    if (wanted !== 'ipad' && !voice.has('demo')) await Promise.race([voice.use(wanted), wait(6000)]);
+    if (wanted !== 'ipad' && !voice.has('demo')) return false;
+    voice.say('Dans 300 mètres, tournez à droite, avenue Montaigne.', { parts: ['demo'] });
+    return true;
   }
 
   get avoid() { return { tolls: this.settings.avoidTolls, highways: this.settings.avoidHighways, ferries: this.settings.avoidFerries }; }
@@ -408,7 +429,11 @@ export class Model extends Emitter {
       return h.kind === 'closed' || other < now.seconds - 45 ? now.seconds - other : null;
     };
     const { ok, gain } = await this.nav.detour(this.#points(h), better);
-    if (ok) this.say(gain > 50 ? `Nouvel itinéraire : ${duration(gain)} de gagnées` : 'Nouvel itinéraire');
+    if (ok) {
+      const text = gain > 50 ? `Nouvel itinéraire : ${duration(gain)} de gagnées` : 'Nouvel itinéraire';
+      this.say(text);
+      if (this.settings.voice) this.voice.say(text, { parts: gained(gain) });
+    }
     else this.say('Pas mieux ailleurs : reste sur ta route');
   }
 
@@ -423,7 +448,7 @@ export class Model extends Emitter {
 
   #changed(key) {
     if (key === 'adjust') this.gps.adjust = +this.settings.adjust;
-    if (key === 'speech') this.voice.rate = RATES[this.settings.speech];
+    if (key === 'speech' || key === 'narrator' || key === 'loud') this.#speech();
     if (key === 'sensors' && this.settings.sensors) this.tilt.ask();
     if (key === 'warn') this.#judge();
     if (key === 'look') this.#light();

@@ -1,6 +1,7 @@
 // Une seule alerte à la fois : elle surgit quand elle sert, puis elle s'en va. Perturbations du trajet, météo, pause.
 import { Emitter, duration, spoken, written } from './base.js';
 import { clamp } from './geo.js';
+import { rainIn, warning } from './phrases.js';
 
 /** Ce qui s'affiche pour chaque type : titre, pictogramme, couleur, famille dans les réglages. `rank` : le plus grave d'abord. */
 export const KINDS = {
@@ -83,8 +84,8 @@ export class Alerts extends Emitter {
   }
 
   /** Alerte ponctuelle décidée ailleurs, par exemple « Itinéraire modifié ». */
-  show(kind, title, detail, { seconds = 8, say = null, key = title } = {}) {
-    this.#put({ key, kind, title, detail, distance: null, pressing: false, hazard: null }, seconds, say);
+  show(kind, title, detail, { seconds = 8, say = null, parts = null, key = title } = {}) {
+    this.#put({ key, kind, title, detail, distance: null, pressing: false, hazard: null }, seconds, say, parts);
     this.#hold = Date.now() + Math.min(5000, seconds * 1000);
   }
 
@@ -125,14 +126,14 @@ export class Alerts extends Emitter {
       for (const h of this.ahead) if (Math.abs(h.distance - next.distance) < 400) this.#told.set(h.id, Math.max(stage, this.#told.get(h.id) ?? 0));
       const k = { title: titleOf(next) };
       const say = stage === 2 ? `${k.title} tout près. Ralentissez.` : `${k.title} ${lower(spoken(next.distance))}${next.delay >= 120 ? `. ${sayDelay(next.delay)} de retard` : ''}.`;
-      this.#put({ key: next.id, kind: next.kind, title: k.title, detail: detailOf(next), distance: written(next.distance), pressing: stage === 2, hazard: next }, stage === 2 ? 14 : 10, say);
+      this.#put({ key: next.id, kind: next.kind, title: k.title, detail: detailOf(next), distance: written(next.distance), pressing: stage === 2, hazard: next }, stage === 2 ? 14 : 10, say, warning(k.title, { distance: next.distance, delay: next.delay, close: stage === 2 }));
       return;
     }
     if (this.current) return;
     if (speed > 3) this.#sky(now, weather, allow);
     if (allow('pause') && driven >= 7200 * (this.#pauses + 1)) {
       this.#pauses = Math.floor(driven / 7200);
-      this.show('pause', 'Fais une pause', `${duration(driven)} de route`, { seconds: 15, say: 'Vous roulez depuis deux heures. Pensez à faire une pause.' });
+      this.show('pause', 'Fais une pause', `${duration(driven)} de route`, { seconds: 15, say: 'Vous roulez depuis longtemps. Pensez à faire une pause.', parts: ['pause'] });
     }
     if (driven < 60) this.#pauses = 0;
   }
@@ -143,13 +144,13 @@ export class Alerts extends Emitter {
     const found = skyAlert(w, now);
     if (!found || now - (this.#weatherAt[found.kind] ?? 0) < 10800000) return;
     this.#weatherAt[found.kind] = now;
-    this.show(found.kind, found.title, found.detail, { seconds: 9, say: found.say });
+    this.show(found.kind, found.title, found.detail, { seconds: 9, say: found.say, parts: found.parts });
   }
 
-  #put(alert, seconds, say) {
+  #put(alert, seconds, say, parts = null) {
     this.current = alert;
     this.#until = Date.now() + seconds * 1000;
-    if (say && this.speaks !== false) this.#voice?.say(say, { gentle: true });
+    if (say && this.speaks !== false) this.#voice?.say(say, { gentle: true, parts });
     this.emit('change');
   }
 
@@ -168,18 +169,18 @@ const sayDelay = (s) => {
 
 /** Première chose à signaler dans la météo du moment et de l'heure qui vient. */
 export function skyAlert(w, now = Date.now()) {
-  if (w.code >= 95) return { kind: 'storm', title: 'Orage', detail: 'Ralentis et garde tes distances', say: 'Orage. Soyez prudent.' };
-  if (w.temperature <= 1) return { kind: 'ice', title: 'Verglas possible', detail: `${w.temperature}° dehors, attention aux ponts`, say: 'Risque de verglas. Soyez prudent.' };
-  if (w.code === 45 || w.code === 48) return { kind: 'fog', title: 'Brouillard', detail: 'Feux de croisement, distances allongées', say: 'Brouillard. Gardez vos distances.' };
-  if ((w.code >= 71 && w.code <= 77) || w.code === 85 || w.code === 86) return { kind: 'snow', title: 'Neige', detail: 'Roule doucement', say: 'Neige. Soyez prudent.' };
-  if (w.gust >= 75) return { kind: 'wind', title: 'Vent fort', detail: `Rafales à ${Math.round(w.gust / 5) * 5} km/h`, say: 'Vent fort. Tenez bien le volant.' };
+  if (w.code >= 95) return { kind: 'storm', title: 'Orage', detail: 'Ralentis et garde tes distances', say: 'Orage. Soyez prudent.', parts: ['storm'] };
+  if (w.temperature <= 1) return { kind: 'ice', title: 'Verglas possible', detail: `${w.temperature}° dehors, attention aux ponts`, say: 'Risque de verglas. Soyez prudent.', parts: ['ice'] };
+  if (w.code === 45 || w.code === 48) return { kind: 'fog', title: 'Brouillard', detail: 'Feux de croisement, distances allongées', say: 'Brouillard. Gardez vos distances.', parts: ['fog'] };
+  if ((w.code >= 71 && w.code <= 77) || w.code === 85 || w.code === 86) return { kind: 'snow', title: 'Neige', detail: 'Roule doucement', say: 'Neige. Soyez prudent.', parts: ['snow'] };
+  if (w.gust >= 75) return { kind: 'wind', title: 'Vent fort', detail: `Rafales à ${Math.round(w.gust / 5) * 5} km/h`, say: 'Vent fort. Tenez bien le volant.', parts: ['wind'] };
   const r = w.rain;
   if (!r) return null;
   const i = r.amounts.findIndex((v) => v >= 0.2), at = r.start + i * 900000, minutes = Math.round((at - now) / 300000) * 5;
   const wet = r.amounts[Math.max(0, Math.floor((now - r.start) / 900000))] >= 0.1;
   if (i > 0 && !wet && minutes >= 5 && minutes <= 45) {
     const strong = Math.max(...r.amounts.slice(i, i + 3)) >= 1.2;
-    return { kind: 'rain', title: strong ? 'Forte pluie bientôt' : 'Pluie bientôt', detail: `Dans ${minutes} minutes environ`, say: `Pluie dans ${minutes} minutes environ.` };
+    return { kind: 'rain', title: strong ? 'Forte pluie bientôt' : 'Pluie bientôt', detail: `Dans ${minutes} minutes environ`, say: `Pluie dans ${minutes} minutes environ.`, parts: rainIn(minutes) };
   }
   return null;
 }

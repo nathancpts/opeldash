@@ -62,17 +62,18 @@ export function readRoute(reply) {
     }
     if (m.type >= 4 && m.type <= 6) {
       const side = m.type === 5 ? ' sur votre droite' : m.type === 6 ? ' sur votre gauche' : '';
-      steps.push({ kind: 'arrive', text: `Vous arrivez à destination${side}`, road: null, at: line.length });
+      steps.push({ kind: 'arrive', text: `Vous arrivez à destination${side}`, road: null, at: line.length, clip: 'm:' + m.type });
       return;
     }
     if (SILENT.has(m.type)) return;
     const [kind, phrase] = TURNS[m.type] ?? ['straight', (m.instruction ?? 'Continuez').replace(/\.$/, '')];
-    const step = { kind, text: phrase, road, at };
+    const step = { kind, text: phrase, road, at, clip: 'm:' + (m.type === 13 ? 12 : m.type) };
     if (m.type === 26) {
       const n = m.roundabout_exit_count;
       if (n > 0) {
         step.exit = n;
         step.text = `Au rond-point, prenez la ${ORDER[n] ?? n + 'e'} sortie`;
+        step.clip = 'rb:' + n;
       }
       // Angle entre l'entrée et la sortie, pour dessiner la flèche dans la vraie direction.
       const out = next ? line.along(next.begin_shape_index ?? 0) : at;
@@ -82,7 +83,10 @@ export function readRoute(reply) {
     }
     const exit = texts(sign.exit_number_elements)[0];
     if (exit && (m.type === 20 || m.type === 21)) step.number = exit;
-    if (step.number) step.text = `Prenez la sortie ${exit}${m.type === 20 ? ' à droite' : ' à gauche'}`;
+    if (step.number) {
+      step.text = `Prenez la sortie ${exit}${m.type === 20 ? ' à droite' : ' à gauche'}`;
+      if (m.type === 20 && /^\d+$/.test(exit) && exit <= 60) step.clip = 'ex:' + +exit;
+    }
     const branch = texts(sign.exit_branch_elements)[0], toward = texts(sign.exit_toward_elements).slice(0, 2);
     if (branch) step.road = roadName(branch);
     if (toward.length) step.toward = toward.join(', ');
@@ -92,7 +96,7 @@ export function readRoute(reply) {
     steps.push(step);
   });
   if (steps[steps.length - 1]?.kind !== 'arrive') {
-    steps.push({ kind: 'arrive', text: 'Vous arrivez à destination', road: null, at: line.length });
+    steps.push({ kind: 'arrive', text: 'Vous arrivez à destination', road: null, at: line.length, clip: 'm:4' });
   }
   const s = reply.trip.summary ?? {};
   return { line, steps, time: s.time ?? line.length / 12, tolls: !!s.has_toll, shape: leg.shape };
@@ -109,9 +113,10 @@ export function article(road) {
   return road;
 }
 
-/** Phrase complète pour la voix : « Tournez à gauche, place de l'Alma ». */
-export function sentence(step) {
+/** Phrase pour la voix : « Tournez à gauche, place de l'Alma ». `full` : avec la rue et la direction. */
+export function sentence(step, full = true) {
   const parts = [step.text];
+  if (!full) return step.text;
   if (step.road) parts.push(step.road);
   if (step.toward) parts.push('direction ' + step.toward);
   return parts.join(', ');

@@ -29,7 +29,8 @@ for (const page of ['index.html', 'spotify.html']) {
 }
 
 // Les écrans de lancement ne servent qu'à l'iPad, au moment de l'installation.
-const files = walk(out).filter((f) => !/^(sw\.js|img\/launch-|\.)/.test(f));
+// Les voix enregistrées sont lourdes et ne changent presque jamais : l'iPad garde seulement celle qu'il utilise.
+const files = walk(out).filter((f) => !/^(sw\.js|img\/launch-|voices\/|\.)/.test(f));
 const sw = join(out, 'sw.js'), text = readFileSync(sw, 'utf8');
 const done = text.replace("const VERSION = 'essai';", `const VERSION = '${id}';`).replace('const FILES = [];', `const FILES = ${JSON.stringify(['./', ...files.filter((f) => f !== 'index.html')])};`);
 if (done === text) throw new Error('sw.js : repères introuvables');
