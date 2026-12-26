@@ -634,7 +634,7 @@ const ROOMS = {
         <h3>Changer d’icône ou réinstaller</h3><div class="group">
         ${u.row('copy', 'c-amber', 'Mes réglages', 'Adresses, clés et comptes, par le presse-papiers', '<div class="chips"><button data-pack>Copier</button><button data-unpack>Reprendre</button></div>')}
         ${sheets.packed ? '<div class="steps"><p>1. Dans Safari, ouvre <b>nathancpts.github.io/opeldash</b>, puis Partager › « Sur l’écran d’accueil ».</p><p>2. Ouvre la nouvelle icône et touche « Reprendre mes réglages ».</p><p>3. Tout est revenu ? Supprime l’ancienne icône.</p></div>' : ''}</div>
-        <p class="foot">Opel Dash ${VERSION}. Carte, itinéraires et limitations : © contributeurs OpenStreetMap, OpenFreeMap, OpenMapTiles, Valhalla (FOSSGIS). Trafic : TomTom. Adresses : Base adresse nationale et Photon. Météo : Open-Meteo. Carburants : data.economie.gouv.fr. Paroles : LRCLIB. Voix de synthèse : Supertonic. <a href="licences.txt" target="_blank" rel="noopener">Licences</a></p>`;
+        <p class="foot">Opel Dash ${VERSION}. Carte, itinéraires et limitations : © contributeurs OpenStreetMap, OpenFreeMap, OpenMapTiles, Valhalla (FOSSGIS). Trafic : TomTom. Adresses : Base adresse nationale et Photon. Météo : Open-Meteo. Carburants : data.economie.gouv.fr. Paroles : LRCLIB. Voix de synthèse : Supertonic. Voiture en 3D : « Car Concept », Eric Chadwick, © Darmstadt Graphics Group, CC BY 4.0, modifiée. <a href="licences.txt" target="_blank" rel="noopener">Licences</a></p>`;
     },
   },
 };
