@@ -198,7 +198,7 @@ export class Model extends Emitter {
     this.fuel.on('change', touch);
     this.places.on('change', touch);
     this.eta.on('change', touch);
-    this.nav.on('change progress', touch).on('route', (r) => this.#newRoute(r));
+    this.nav.on('change progress', touch).on('route', (r, again) => this.#newRoute(r, again));
     this.nav.on('change', () => {
       if (!this.nav.route) this.#newRoute(null);
     });
@@ -384,13 +384,15 @@ export class Model extends Emitter {
 
   // -------------------------------------------------------------- Perturbations
 
-  #newRoute(route) {
+  #newRoute(route, again) {
     this.#grid = route ? new RouteGrid(route.line) : null;
     // Simple changement de route vers la même adresse : ce qui a déjà été dit n'est pas répété.
     if (this.nav.destination !== this.#goal) this.alerts.reset();
     this.#goal = this.nav.destination;
     this.#place();
     this.emit('route', route);
+    // À l'arrêt, on montre d'abord tout le trajet. En roulant, la prochaine consigne passe avant le spectacle.
+    if (route && !again && this.gps.kmh < 15) this.emit('preview');
     if (route && !this.demo) this.traffic.update(this.here, { line: route.line, along: this.nav.progress?.along ?? 0, rush: true });
   }
 
@@ -505,6 +507,7 @@ export class Model extends Emitter {
   /** Les widgets s'ouvrent d'un toucher sur la vitesse et se referment tout seuls au bout de 15 secondes. */
   toggleCards(on = !this.cards) {
     this.cards = on;
+    if (on && this.single) this.music = false;
     this.#cardsUntil = Date.now() + 15000;
     this.tilt.watched = on && this.settings.widgets.includes('tilt');
     if (on) {
@@ -514,8 +517,12 @@ export class Model extends Emitter {
     this.touch();
   }
 
+  /** Vrai en hauteur : widgets ou console musique, pas les deux. */
+  single = false;
+
   toggleMusic(on = !this.music) {
     this.music = on;
+    if (on && this.single) this.cards = false;
     this.touch();
   }
 

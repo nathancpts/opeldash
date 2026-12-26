@@ -197,6 +197,24 @@ export function turnIcon(step, size = 48) {
     + `<path d="${a.d}"/><path d="${head(...a.at)}" fill="currentColor" stroke-width="3.6"/><path class="pulse" d="${a.d}" pathLength="100"/></g>`);
 }
 
+// Flèches peintes au sol, une par voie, sur une grille de 36 sur 40. Même principe : le pied de la tête, puis sa direction.
+const PAINT = {
+  straight: { d: 'M18 38V13', at: [18, 12, 0] },
+  right: { d: 'M18 38V24a7 7 0 0 1 7-7h.6', at: [25.6, 17, 90] },
+  'slight-right': { d: 'M18 38V28c0-3.4.8-5.2 3-7.4l3.4-3.4', at: [24.8, 16.8, 45] },
+  'sharp-right': { d: 'M18 38V17c0-5 5.6-6.8 8.6-3.2l1.8 2.4', at: [28.6, 16.4, 142] },
+  uturn: { d: 'M23 38V17a6.5 6.5 0 0 0-13 0v5', at: [10, 22, 180] },
+};
+
+/** Une voie : la flèche à suivre est pleine, les autres sens possibles sont pâles. */
+export function laneIcon({ dirs, on }) {
+  const draw = (dir, strong) => {
+    const flip = dir.endsWith('left'), a = PAINT[flip ? dir.replace('left', 'right') : dir] ?? PAINT.straight;
+    return `<g${flip ? ' transform="matrix(-1 0 0 1 36 0)"' : ''}${strong ? '' : ' opacity=".34"'}><path d="${a.d}"/><path d="${head(...a.at, 9, 7)}" fill="currentColor" stroke-width="2.4"/></g>`;
+  };
+  return `<svg viewBox="0 0 36 40" fill="none" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${[...dirs].sort((a, b) => (a === on) - (b === on)).map((d) => draw(d, d === on)).join('')}</svg>`;
+}
+
 /** Rond-point : l'arc parcouru est plein, et la flèche part dans la vraie direction de sortie. Recentré pour rester grand. */
 function roundabout({ turn = 0 }, size) {
   const r = 11.4, way = Math.max(-138, Math.min(138, turn)), sweep = 180 - way;

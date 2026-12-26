@@ -10,7 +10,7 @@ const MANEUVERS = [
   { type: 26, begin_shape_index: 10, roundabout_exit_count: 3, street_names: ['Rond-point des Champs-Élysées-Marcel-Dassault'] },
   { type: 27, begin_shape_index: 34, street_names: ['Avenue Montaigne'] },
   { type: 15, begin_shape_index: 61, street_names: ["Place de l'Alma"] },
-  { type: 10, begin_shape_index: 77, street_names: ['Quai Branly'] },
+  { type: 10, begin_shape_index: 77, street_names: ['Quai Branly'], lanes: [{ directions: 8 }, { directions: 2 }, { directions: 66, active: 64 }, { directions: 64, active: 64 }] },
   { type: 23, begin_shape_index: 98, street_names: ['Quai Jacques Chirac'] },
   { type: 15, begin_shape_index: 107, street_names: ['Avenue de Suffren'] },
   { type: 6, begin_shape_index: 115 },
@@ -42,7 +42,9 @@ export class SimulatedDrive {
   #at = 0;
   #speed = 0;
 
-  constructor(line, { onEnd, from = 0, noise = 1.2 } = {}) {
+  /** `wait` : secondes à l'arrêt avant de partir. */
+  constructor(line, { onEnd, from = 0, noise = 1.2, wait = 0 } = {}) {
+    this.wait = wait;
     this.line = line;
     this.plan = speedPlan(line);
     this.onEnd = onEnd;
@@ -53,7 +55,7 @@ export class SimulatedDrive {
 
   watchPosition(give) {
     const step = () => {
-      const goal = this.plan(this.#at + this.#speed) || 1.5;
+      const goal = this.wait-- > 0 ? 0 : this.plan(this.#at + this.#speed) || 1.5;
       this.#speed += clamp(goal - this.#speed, -3.4, 1.7);
       this.#at = Math.min(this.line.length, this.#at + this.#speed);
       const p = this.line.position(this.#at), wobble = () => (Math.random() - 0.5) * 2 * this.noise * 9e-6;
@@ -111,7 +113,7 @@ export function startDemo(model) {
   model.demo = { hazards: HAZARDS };
   model.trip = new TripMeter({ keep: false });
   model.limits.reset();
-  model.gps.use(new SimulatedDrive(route.line, { onEnd: stop }));
+  model.gps.use(new SimulatedDrive(route.line, { onEnd: stop, wait: 4 }));
   model.nav.startWith({ name: 'Tour Eiffel', detail: 'Démonstration', lat: 48.8583, lon: 2.2945 }, route);
   if (!linked) {
     model.spotify.startDemo({

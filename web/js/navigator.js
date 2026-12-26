@@ -192,7 +192,7 @@ export class Navigator extends Emitter {
     const m = this.#fix ? route.line.match(this.#fix, { course: this.#fix.course }) : null;
     this.#apply(m?.along ?? 0);
     this.phase = 'guiding';
-    this.emit('route', route);
+    this.emit('route', route, again);
     this.emit('change');
     const p = this.progress;
     const first = `${spoken(p.distance)}, ${lower(sentence(p.step))}`, parts = this.#parts(p, true);

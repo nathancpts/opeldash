@@ -13,6 +13,7 @@ import { DEMO_KEY, FREE, googlePage } from './details.js';
 import { MARKS, SLOTS, markFor, searchPlaces, wazeWeb } from './places.js';
 import { travelTime } from './route.js';
 import { FUELS, byPrice } from './services.js';
+import { arrive, fromSpot, lastTouched, leave } from './spring.js';
 import { VERSION } from './version.js';
 import { VOICES } from './voice.js';
 
@@ -91,11 +92,11 @@ export class Sheets {
       <header>${canReturn ? `<button class="return" data-return aria-label="Retour">${icon('chevron-left', '3rem', 2.6)}</button>` : ''}<h2>${safe(title)}</h2><button class="close" data-close aria-label="Fermer" style="align-self:center">${icon('x', '2.3rem', 2.9)}</button></header>
       ${field}
       ${name === 'destination' || name === 'fuel' ? '<div class="via"></div>' : ''}${name === 'settings' ? '<div class="halves"><nav class="rooms"></nav><div class="body"></div></div>' : '<div class="body"></div>'}</section>`;
+    // D'une feuille à l'autre : le fond reste, seul le contenu glisse.
     if (again) {
-      // D'une feuille à l'autre : le fond reste, seul le contenu glisse.
       this.root.firstElementChild.style.animation = 'none';
       this.root.lastElementChild.classList.add(back ? 'from-back' : 'from-next');
-    }
+    } else this.#door = lastTouched();
     // Le clavier s'ouvre dans le même geste que le toucher.
     if (field && !back) {
       const input = this.root.querySelector('input');
@@ -105,16 +106,26 @@ export class Sheets {
     }
     if (name === 'fuel') this.model.fuel.update(this.model.here, this.model.settings.fuel);
     this.#fill();
+    if (again) return;
+    // La fenêtre sort du bouton touché, puis ses lignes se posent l'une après l'autre.
+    const sheet = this.root.lastElementChild;
+    arrive(sheet, fromSpot(sheet, this.#door), { time: 0.46, bounce: 0.13, fade: 0.22 });
+    [...sheet.querySelectorAll('.rooms button, .via, .line, .set')].slice(0, 16).forEach((n, i) => arrive(n, { y: 26 }, { time: 0.46, bounce: 0.1, delay: 70 + Math.min(i, 11) * 24, fade: 0.4 }));
   }
+
+  /** Bouton d'où la fenêtre est sortie. */
+  #door = null;
 
   close() {
     if (!this.#name) return;
     this.#name = null;
     document.body.classList.remove('sheeted');
     document.activeElement?.blur?.();
-    const old = [...this.root.children];
+    const old = [...this.root.children], [scrim, sheet] = old;
     for (const n of old) n.classList.add('leaving-sheet');
-    setTimeout(() => old.forEach((n) => n.remove()), 230);
+    scrim.animate({ opacity: [1, 0] }, { duration: 240, fill: 'forwards' });
+    leave(sheet, fromSpot(sheet, this.#door?.isConnected ? this.#door : null, 0.3), { ms: 250 });
+    setTimeout(() => old.forEach((n) => n.remove()), 260);
   }
 
   #fill() {

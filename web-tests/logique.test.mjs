@@ -15,7 +15,7 @@ import { TripMeter } from '../web/js/trip.js';
 import { rollFrom } from '../web/js/tilt.js';
 import { byPrice, pickRoad, readStations, readWeather, skyIcon, tidy } from '../web/js/services.js';
 import { mergeResults, readBan, readPhoton, wazeApp, wazeWeb } from '../web/js/places.js';
-import { article, readRoute, roadName, sentence, signs } from '../web/js/route.js';
+import { article, readLanes, readRoute, roadName, sentence, signs } from '../web/js/route.js';
 import { Navigator } from '../web/js/navigator.js';
 import { inMeters, manoeuvre, warning } from '../web/js/phrases.js';
 import { bestVoice, openPack } from '../web/js/voice.js';
@@ -644,4 +644,12 @@ test('une demande par seconde au plus vers les serveurs publics', async () => {
   const q = new Queue(40), times = [];
   await Promise.allSettled([1, 2, 3].map(() => q.run(async () => { times.push(Date.now()); throw new Error('x'); })));
   assert.ok(times[1] - times[0] >= 38 && times[2] - times[1] >= 38);
+});
+
+test('voies au sol : la bonne voie, et rien quand toutes conviennent', () => {
+  const lanes = readLanes([{ directions: 10, active: 8 }, { directions: 2 }, { directions: 66 }]);
+  assert.deepEqual(lanes, [{ dirs: ['straight', 'left'], on: 'left' }, { dirs: ['straight'], on: null }, { dirs: ['straight', 'right'], on: null }]);
+  assert.equal(readLanes([{ directions: 2, active: 2 }, { directions: 2, active: 2 }]), null);
+  assert.equal(readLanes([{ directions: 10 }, { directions: 2 }]), null, 'aucune voie indiquée : on ne devine pas');
+  assert.equal(readLanes(undefined), null);
 });

@@ -1,6 +1,6 @@
 // Outils communs : évènements, mémoire de l'iPad, requêtes, écriture des nombres.
 
-/** Petit émetteur d'évènements : `on(nom, fonction)` et `emit(nom, valeur)`. */
+/** Petit émetteur d'évènements : `on(nom, fonction)` et `emit(nom, valeurs)`. */
 export class Emitter {
   #handlers = new Map();
 
@@ -12,8 +12,8 @@ export class Emitter {
     return this;
   }
 
-  emit(name, value) {
-    for (const fn of this.#handlers.get(name) ?? []) fn(value);
+  emit(name, ...values) {
+    for (const fn of this.#handlers.get(name) ?? []) fn(...values);
   }
 }
 

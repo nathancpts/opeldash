@@ -42,6 +42,17 @@ const TURNS = {
 /** « Continuez tout droit » n'est pas une manœuvre : rien à faire, donc rien à annoncer. */
 const SILENT = new Set([0, 7, 8, 22, 29]);
 
+/** Sens d'une voie, tels que le serveur les code : une valeur par bit. */
+const LANE = { 2: 'straight', 4: 'sharp-left', 8: 'left', 16: 'slight-left', 32: 'slight-right', 64: 'right', 128: 'sharp-right', 256: 'uturn', 512: 'slight-left', 1024: 'slight-right' };
+
+/** Voies au sol : { dirs, on }, de gauche à droite. `on` : le sens à suivre sur cette voie, ou null. Rien si toutes conviennent. */
+export function readLanes(list) {
+  if (!Array.isArray(list) || list.length < 2) return null;
+  const lanes = list.map((l) => ({ dirs: Object.keys(LANE).filter((b) => l.directions & b).map((b) => LANE[b]), on: LANE[Object.keys(LANE).find((b) => (l.active ?? l.valid ?? 0) & b)] ?? null }));
+  const good = lanes.filter((l) => l.on).length;
+  return good && good < lanes.length ? lanes : null;
+}
+
 const texts = (list) => (list ?? []).map((e) => e.text).filter(Boolean);
 
 /** Transforme la réponse de Valhalla en itinéraire prêt à suivre. */
@@ -83,6 +94,8 @@ export function readRoute(reply) {
     }
     const exit = texts(sign.exit_number_elements)[0];
     if (exit && (m.type === 20 || m.type === 21)) step.number = exit;
+    const lanes = readLanes(m.lanes);
+    if (lanes) step.lanes = lanes;
     if (step.number) {
       step.text = `Prenez la sortie ${exit}${m.type === 20 ? ' à droite' : ' à gauche'}`;
       if (m.type === 20 && /^\d+$/.test(exit) && exit <= 60) step.clip = 'ex:' + +exit;
@@ -145,6 +158,7 @@ export async function findRoute(from, to, { course = null, avoid = {}, blocked =
     costing: 'auto',
     costing_options: options(avoid),
     directions_options: { units: 'kilometers', language: 'fr-FR' },
+    turn_lanes: true,
     ...(blocked.length ? { exclude_locations: blocked.slice(0, 40).map((p) => at(p)) } : {}),
   }, 15000));
 }

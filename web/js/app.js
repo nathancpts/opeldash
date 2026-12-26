@@ -86,13 +86,14 @@ model.on('refresh', () => {
     home.refresh();
     map.flat = model.settings.view === '2d';
     // Vue de dessus avec le nord en haut : la route peut aller partout, la voiture reste au centre.
-    map.anchor = model.settings.north ? 0.5 : model.cards || document.body.classList.contains('stacked') ? 0.5 : 0.6;
+    map.anchor = home.desk ? 0.3 : model.settings.north || model.cards || document.body.classList.contains('stacked') ? 0.5 : 0.6;
     map.step = model.nav.progress?.step ?? null;
   });
 });
 model.on('light', light);
 model.on('recenter', () => map.follow());
 model.on('route', (r) => { map.route = r; });
+model.on('preview', () => map.preview());
 model.on('hazards', (list) => { map.hazards = model.nav.route ? list : []; });
 const incidents = () => {
   const { line } = model.nav.route ?? {};
@@ -152,6 +153,8 @@ document.addEventListener('focusout', () => scrollTo(0, 0));
 
 let last = 0;
 function frame(ms) {
+  // D'abord l'image suivante : une erreur passagère ne doit jamais figer l'écran.
+  requestAnimationFrame(frame);
   const now = ms / 1000, dt = Math.min(0.1, Math.max(0, now - last));
   last = now;
   model.gps.live();
@@ -161,7 +164,6 @@ function frame(ms) {
   liquid.light = 300 + Math.sin((model.car.ahead * Math.PI) / 180) * 46;
   liquid.tick();
   home.frame(dt);
-  requestAnimationFrame(frame);
 }
 
 let resizing = 0;

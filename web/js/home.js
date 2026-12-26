@@ -5,10 +5,10 @@ import { clock, duration, price, written } from './base.js';
 import { DataCards, el } from './cards.js';
 import { GAUGES, Gauge, rgba } from './draw.js';
 import { clamp, compass } from './geo.js';
-import { icon, turnIcon } from './icons.js';
+import { icon, laneIcon, turnIcon } from './icons.js';
 import { MusicPanel, artwork, safe } from './music.js';
 import { SLOTS } from './places.js';
-import { arrive } from './spring.js';
+import { arrive, fromSpot, glide, leave } from './spring.js';
 import { signs } from './route.js';
 import { skyIcon } from './services.js';
 
@@ -56,9 +56,11 @@ export class Home {
         <div class="left">
           <button class="source glass" data-do="credits" aria-label="Sources de la carte">© <span>OpenStreetMap · OpenMapTiles · OpenFreeMap</span></button>
           <div class="demo glass" hidden>Démonstration <button data-do="stopDemo">Arrêter</button></div>
+          <button class="brief glass" data-do="recenter" hidden><b class="wide"></b><span></span></button>
         </div>
         <div class="mapbuttons">
           <button class="back" data-do="recenter" hidden>${icon('arrow', '2.3rem')}Recentrer</button>
+          <button class="round glass find" data-do="search" aria-label="Chercher une destination" hidden>${icon('search', '2.7rem', 2.5)}</button>
           <button class="round hazards" data-do="hazards" aria-label="Alertes sur le trajet" hidden>${icon('triangle-alert', '2.9rem', 2.4)}<b></b></button>
           <button class="seg glass" data-do="swap" aria-label="Changer la vue de la carte"><b class="wide">2D</b><b class="wide">3D</b></button>
         </div>
@@ -76,7 +78,7 @@ export class Home {
     const $ = (s) => root.querySelector(s);
     this.$ = {
       card: $('.turncard'), time: $('.time'), sky: $('.sky'), alert: $('.alert'), demo: $('.demo'), help: $('.help'), note: $('.note'), source: $('.source'),
-      back: $('.back'), seg: $('.seg'), hazards: $('.hazards'), cards: $('.cards'), dock: $('.dock'), dest: $('.dest'), speed: $('.speed'), kmh: $('.kmh'),
+      back: $('.back'), seg: $('.seg'), find: $('.find'), brief: $('.brief'), clock: $('.clock'), hazards: $('.hazards'), cards: $('.cards'), dock: $('.dock'), dest: $('.dest'), speed: $('.speed'), kmh: $('.kmh'),
       unit: $('.unit'), sign: $('.sign'), ring: $('.ring svg'), points: $('.ring b'), tunes: $('.tunes'),
     };
     this.gauge = new Gauge($('.gauge'));
@@ -135,6 +137,7 @@ export class Home {
     const { root, $: { dest, speed, tunes, seg, source, card, dock }, size: { h, unit } } = this, down = h - dock.getBoundingClientRect().top + 2 * unit;
     root.style.transition = 'none';
     root.style.opacity = '';
+    this.awake = true;
     const at = 420, bottom = (node, delay) => arrive(node, { y: down, s: 0.94 }, { time: 0.72, bounce: 0.2, delay: at + delay, fade: 0 });
     bottom(speed, 0);
     bottom(dest, 90);
@@ -204,6 +207,7 @@ export class Home {
     b.classList.toggle('compact', narrow);
     // Pas assez large pour trois blocs côte à côte : la vitesse passe au-dessus des deux autres.
     b.classList.toggle('stacked', !narrow && this.width / unit < 104);
+    this.model.single = b.classList.contains('stacked');
     this.map.show(!narrow);
     this.map.resize(w, h);
     this.$.dest.classList.toggle('glass', true);
@@ -230,28 +234,33 @@ export class Home {
       show(root.querySelector('.clock'), true);
       return;
     }
-    const dock = this.$.dock.offsetHeight, gap = 1.4 * unit;
+    const stacked = document.body.classList.contains('stacked'), gap = 1.4 * unit;
+    document.body.classList.toggle('pane', model.music && !stacked);
+    document.body.classList.toggle('desk', model.music && stacked);
+    // En largeur, la musique prend toute la colonne de droite et le reste se serre à gauche.
+    // En hauteur, elle s'étale en bas sur toute la largeur, comme une console, et le compteur monte se poser dessus.
+    const pane = model.music && !stacked, desk = model.music && stacked;
+    const dock = this.$.dock.offsetHeight;
     root.style.setProperty('--dock', dock + 'px');
-    // En largeur, la musique prend toute la colonne de droite et le reste se serre à gauche. En hauteur, elle se pose au-dessus du bas.
-    const pane = model.music && !document.body.classList.contains('stacked');
-    document.body.classList.toggle('pane', pane);
-    const room = model.music ? 43 * unit + gap : 0, tall = pane ? h - top - bottom : h - top - (keys ? bottom : bottom + dock + 2 * gap);
-    // La consigne de guidage passe avant la musique : le panneau s'arrête dessous s'il n'y a pas la place à côté.
-    const crowded = guiding && width - room < 46 * unit, high = pane ? tall : Math.min(72 * unit, crowded ? tall - 21 * unit : tall);
+    const room = pane ? 43 * unit + gap : 0, high = pane ? h - top - bottom : Math.min(47 * unit, h - top - bottom - 44 * unit);
     root.style.setProperty('--music', high + 'px');
+    this.map.frame = { top: top + (guiding ? 17 : 9) * unit, bottom: bottom + dock + (desk ? high + gap : 0) + 4 * unit };
     this.$.dock.style.paddingRight = pane ? room + 'px' : '';
     this.panel.fit({ embedded: false, bare: false });
     // La voiture reste au milieu de la partie libre de la carte.
     if (room) this.map.free = w - room - m;
-    const above = pane || tall - high < 8.4 * unit ? room : 0, clock = width - above - (guiding ? 47.4 * unit : 0) > 22 * unit;
+    const above = room, clock = width - above - (guiding ? 47.4 * unit : 0) > 22 * unit;
     root.querySelector('.top').style.paddingRight = above + 'px';
     show(root.querySelector('.clock'), clock);
+    show(this.$.find, desk && !guiding);
+    show(this.$.brief, desk && guiding);
+    this.desk = desk;
     root.querySelector('.mapbar').style.paddingRight = room + 'px';
     this.$.cards.style.marginRight = room ? room + 'px' : '';
     // Pendant un guidage, l'alerte se range sous la manœuvre, du côté du conducteur. Sinon, en haut au centre.
     const beside = width - above - (clock ? root.querySelector('.clock').offsetWidth + gap : 0), wide = beside > 42 * unit;
     document.body.classList.toggle('guiding', guiding);
-    root.style.setProperty('--notes-width', (guiding ? Math.min(46 * unit, width - above) : wide ? beside : width - above) + 'px');
+    root.style.setProperty('--notes-width', (guiding ? this.$.card.offsetWidth || Math.min(46 * unit, width - above) : wide ? beside : width - above) + 'px');
     root.style.setProperty('--notes-top', guiding ? top + this.$.card.offsetHeight + gap + 'px' : wide ? top + 'px' : top + 6.8 * unit + gap + 'px');
   }
 
@@ -282,13 +291,45 @@ export class Home {
     show(hazards, ahead > 0);
     if (ahead) text(hazards.lastElementChild, String(ahead));
 
-    show(cards, model.cards);
-    this.panel.refresh(this.narrow || model.music);
-    if (rooms !== this.rooms) {
-      this.rooms = rooms;
-      this.#rooms();
+    if (this.desk && model.nav.progress) {
+      const { seconds } = model.arrival;
+      text(this.$.brief.children[0], clock(model.time + seconds * 1000));
+      text(this.$.brief.children[1], `${duration(seconds)} · ${written(model.nav.progress.remaining)}`);
     }
+
+    const shown = !cards.hidden, playing = this.playing ?? false, open = model.music && !this.narrow, moved = rooms !== this.rooms;
+    const apply = () => {
+      show(cards, model.cards);
+      if (this.narrow || model.music) this.panel.refresh(true); else if (!playing) this.panel.refresh(false);
+      if (moved) {
+        this.rooms = rooms;
+        this.#rooms();
+      }
+    };
+    if (this.narrow || !this.awake || !moved) apply(); else this.#rearrange(apply, open !== playing ? open : null);
+    this.playing = open;
+    if (model.cards && !shown && this.awake) [...cards.children].filter((c) => !c.hidden).forEach((c, i) => arrive(c, { y: 70, s: 0.82 }, { time: 0.5, bounce: 0.22, delay: i * 55, fade: 0.3 }));
     if (model.cards) this.cards.update(model);
+  }
+
+  /** Changement de disposition : les blocs glissent, et la musique sort de sa pochette ou y rentre. */
+  #rearrange(apply, music) {
+    const { dest, speed, tunes, clock: time, seg } = this.$, panel = this.panel.el, from = tunes.getBoundingClientRect();
+    glide([dest, speed, tunes, time, seg].filter((n) => n.offsetWidth), apply);
+    if (music === null) return;
+    this.going?.cancel();
+    this.going = null;
+    if (music) {
+      arrive(panel, fromSpot(panel, from, 0.3), { time: 0.5, bounce: 0.12, fade: 0.25 });
+      return;
+    }
+    const out = (this.going = leave(panel, fromSpot(panel, tunes, 0.3), { ms: 260 }));
+    out.finished.then(() => {
+      if (this.going !== out) return;
+      this.going = null;
+      this.panel.refresh(this.model.music);
+      out.cancel();
+    }, () => {});
   }
 
   /** Sources de la carte : en entier quand elle apparaît, puis réduites à « © ». Un appui les montre à nouveau. */
@@ -372,8 +413,8 @@ export class Home {
     const close = `<button class="close" data-do="stop" aria-label="Fermer" style="align-self:center">${icon('x', '2.4rem', 2.8)}</button>`;
     if (nav.phase === 'guiding' && nav.progress) {
       const { step, next, distance } = nav.progress;
-      html(card, 'guide', () => '<div class="mark"></div><div class="words"><b class="far wide"></b><p class="road"><span></span><b></b></p></div><div class="then" hidden><span>puis</span><div></div></div>');
-      const [mark, words, then] = card.children, [far, road] = words.children, id = (s) => s && [s.kind, s.exit, s.turn, s.at].join(), sign = signs(step), value = written(distance);
+      html(card, 'guide', () => '<div class="mark"></div><div class="words"><b class="far wide"></b><p class="road"><span></span><b></b></p></div><div class="then" hidden><span>puis</span><div></div></div><div class="lanes"><div></div></div>');
+      const [mark, words, then, lanes] = card.children, [far, road] = words.children, id = (s) => s && [s.kind, s.exit, s.turn, s.at].join(), sign = signs(step), value = written(distance);
       html(mark, id(step), () => turnIcon(step, '8.8rem'));
       html(far, value, () => split(value));
       far.classList.toggle('say', distance < 20);
@@ -383,6 +424,10 @@ export class Home {
       card.classList.toggle('now', step.kind !== 'arrive' && distance < Math.max(45, (gps.kmh / 3.6) * 4));
       show(then, !!next);
       if (next) html(then.children[1], id(next), () => turnIcon(next, '4.2rem'));
+      // Les voies arrivent assez tôt pour se placer, d'autant plus tôt qu'on roule vite.
+      const near = !!step.lanes && distance < Math.max(420, (gps.kmh / 3.6) * 45);
+      if (near) html(lanes.firstElementChild, id(step), () => step.lanes.map((l) => `<i class="${l.on ? 'on' : ''}">${laneIcon(l)}</i>`).join(''));
+      lanes.classList.toggle('open', near);
       return;
     }
     card.classList.remove('now');

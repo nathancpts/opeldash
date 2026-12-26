@@ -1,8 +1,8 @@
 // Carte de l'appli : elle suit la voiture et tourne dans le sens de la route. En 3D inclinée, ou en 2D vue de dessus.
 import { KINDS, lineColor } from './alerts.js';
-import { clamp, delta, lerp, normalize, settle } from './geo.js';
+import { bearing, clamp, delta, lerp, normalize, settle } from './geo.js';
 import { Liquid } from './liquid.js';
-import { ROAD_LAYERS, flowLayers, mapImages, mapStyle, roadColors } from './map-style.js';
+import { ROAD_LAYERS, ROUTE_TONES, flowLayers, mapImages, mapStyle, roadColors } from './map-style.js';
 import { calm } from './spring.js';
 
 const PITCH = 62;
@@ -16,6 +16,38 @@ export const reliefZoom = (speed) => {
   const t = clamp((speed * 3.6 - 35) / 95, 0, 1);
   return lerp(17, 15.25, t * t * (3 - 2 * t));
 };
+
+/** Aperçu d'un trajet, en secondes : on s'élève, la route se trace, on revient. */
+const RISE = 1.25, TRACE = [0.5, 2.15], STAY = 2.75, BACK = 1.5;
+const smooth = (t) => t * t * t * (t * (6 * t - 15) + 10);
+const flatten = ([lon, lat]) => [(lon + 180) / 360, 0.5 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / (2 * Math.PI)];
+const unflatten = ([x, y]) => [x * 360 - 180, (Math.atan(Math.exp((0.5 - y) * 2 * Math.PI)) * 360) / Math.PI - 90];
+
+/** Entre deux vues : un point du sol reste fixe à l'écran pendant qu'on s'élève, comme dans un vrai mouvement de caméra. */
+export function between(a, b, q) {
+  const zoom = lerp(a.zoom, b.zoom, q), k = 2 ** (a.zoom - b.zoom), f = Math.abs(k - 1) < 0.03 ? q : (2 ** (a.zoom - zoom) - 1) / (k - 1);
+  const [p, r] = [flatten(a.center), flatten(b.center)], side = (n) => lerp(a.padding[n], b.padding[n], q);
+  return {
+    center: unflatten([lerp(p[0], r[0], f), lerp(p[1], r[1], f)]), zoom, pitch: lerp(a.pitch, b.pitch, q), bearing: a.bearing + delta(a.bearing, b.bearing) * q,
+    padding: { top: side('top'), bottom: side('bottom'), left: side('left'), right: side('right') },
+  };
+}
+
+/** Vue qui montre tout le trajet, le départ en bas et l'arrivée en haut. */
+export function wholeRoute(points, { w, h }, padding) {
+  const a = points[0], b = points[points.length - 1], up = bearing(a, b), t = (up * Math.PI) / 180, [s, c] = [Math.sin(t), Math.cos(t)];
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of points) {
+    const [x, y] = flatten([p.lon, p.lat]), across = x * c + y * s, down = y * c - x * s;
+    x0 = Math.min(x0, across);
+    x1 = Math.max(x1, across);
+    y0 = Math.min(y0, down);
+    y1 = Math.max(y1, down);
+  }
+  const free = [Math.max(120, w - padding.left - padding.right), Math.max(120, h - padding.top - padding.bottom)], X = (x0 + x1) / 2, Y = (y0 + y1) / 2;
+  const zoom = Math.min(Math.log2(free[0] / Math.max(1e-9, x1 - x0) / 512), Math.log2(free[1] / Math.max(1e-9, y1 - y0) / 512)) - 0.22;
+  return { center: unflatten([X * c - Y * s, X * s + Y * c]), zoom: clamp(zoom, 4, 16), bearing: up, pitch: 26, padding };
+}
 
 const lineString = (coordinates) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } });
 const collection = (...features) => ({ type: 'FeatureCollection', features });
@@ -43,6 +75,9 @@ export class ReliefMap {
   /** Retour en douceur vers la voiture : écart de départ, qui s'efface en moins d'une seconde. */
   #blend = null;
   #centered = true;
+  #tour = null;
+  /** Place prise par les blocs en haut et en bas de l'écran. */
+  frame = { top: 120, bottom: 240 };
   #seen = '';
   #route = null;
   #split = -1e9;
@@ -103,6 +138,7 @@ export class ReliefMap {
     map.on('style.load', () => {
       mapImages(map, this.#night);
       this.#ready = true;
+      this.#tour = null;
       this.#shape();
       this.#names();
       this.#calm();
@@ -334,9 +370,64 @@ export class ReliefMap {
     this.#seen = '';
   }
 
+  /** Aperçu d'un nouveau trajet : la caméra s'élève, la route se trace jusqu'à l'arrivée, puis on revient derrière la voiture. */
+  preview() {
+    const line = this.#route?.line, { map, car } = this;
+    if (!this.#ready || !line || line.length < 500 || !car.here || !this.following || this.#grip || calm()) return;
+    this.#endTour();
+    const { points } = line, step = Math.ceil(points.length / 1500), few = points.filter((_, i) => i % step === 0 || i === points.length - 1);
+    const { w } = this.#size, side = w * 0.07, cam = wholeRoute(few, this.#size, { top: this.frame.top, bottom: this.frame.bottom, left: side, right: side + Math.max(0, this.#room) });
+    // Un trajet minuscule ne gagne rien à être vu de plus haut.
+    if (cam.zoom > this.#view.zoom - 0.8) return;
+    const tone = ROUTE_TONES[this.#taste.tone][this.#night ? 'night' : 'day'], round = { 'line-cap': 'round', 'line-join': 'round' };
+    map.addSource('tour', { type: 'geojson', lineMetrics: true, data: lineString(few.map((p) => [p.lon, p.lat])) });
+    const none = ['step', ['line-progress'], 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)'];
+    map.addLayer({ id: 'tour-glow', type: 'line', source: 'tour', layout: round, paint: { 'line-gradient': none, 'line-width': 24, 'line-blur': 16, 'line-opacity': this.#night ? 0.6 : 0.35 } }, 'hazard-glow');
+    map.addLayer({ id: 'tour-line', type: 'line', source: 'tour', layout: round, paint: { 'line-gradient': none, 'line-width': 7 } }, 'hazard-glow');
+    this.#veil(true);
+    this.#tour = { start: performance.now() / 1000, cam, color: tone[0], traced: -1 };
+  }
+
+  /** Cache le tracé ordinaire pendant l'aperçu. */
+  #veil(on) {
+    for (const id of ['far-glow', 'far-casing', 'far-line', 'near-glow', 'near-casing', 'near-line', 'turn-line', 'turn-head', 'goal']) {
+      if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', on ? 'none' : 'visible');
+    }
+  }
+
+  #endTour() {
+    if (!this.#tour) return;
+    this.#tour = null;
+    this.#seen = '';
+    const { map } = this;
+    for (const id of ['tour-glow', 'tour-line']) if (map.getLayer(id)) map.removeLayer(id);
+    if (map.getSource('tour')) map.removeSource('tour');
+    if (this.#ready) this.#veil(false);
+  }
+
+  /** Où en est l'aperçu : 0 derrière la voiture, 1 tout en haut. Avance le tracé au passage. */
+  #touring(now) {
+    const T = this.#tour, t = now - T.start;
+    if (t > STAY + BACK || this.car.speed > 7) {
+      this.#endTour();
+      return 0;
+    }
+    const f = smooth(clamp((t - TRACE[0]) / (TRACE[1] - TRACE[0]), 0, 1));
+    if (f !== T.traced) {
+      T.traced = f;
+      const paint = (id, head) => this.map.setPaintProperty(id, 'line-gradient', f >= 1 ? ['step', ['line-progress'], T.color, 1, T.color]
+        : ['interpolate', ['linear'], ['line-progress'], Math.max(0, f - 0.06) * 0.999, T.color, Math.max(0.0005, f * 0.999), head, Math.max(0.0006, f * 0.999 + 0.0005), 'rgba(0,0,0,0)']);
+      paint('tour-line', this.#night ? '#ffffff' : T.color);
+      paint('tour-glow', T.color);
+      if (f >= 1) this.map.setLayoutProperty('goal', 'visibility', 'visible');
+    }
+    return t < RISE ? smooth(clamp(t / RISE, 0, 1)) : t < STAY ? 1 : 1 - smooth(clamp((t - STAY) / BACK, 0, 1));
+  }
+
   /** Début d'un geste : on retient la vue de départ. */
   #grab() {
     const { map } = this;
+    this.#endTour();
     this.#blend = null;
     return (this.#grip ??= { zoom: map.getZoom(), center: map.getCenter(), touched: false });
   }
@@ -408,9 +499,11 @@ export class ReliefMap {
       v.anchor += (this.#anchor - v.anchor) * (1 - Math.exp(-dt / 0.25));
       v.room += (this.#room - v.room) * (1 - Math.exp(-dt / 0.25));
       const id = [car.here.lat.toFixed(7), car.here.lon.toFixed(7), v.zoom.toFixed(3), v.bearing.toFixed(2), v.anchor.toFixed(4), v.room.toFixed(1), v.pitch.toFixed(2), this.#extra.toFixed(2)].join();
-      if (id !== this.#seen || this.#blend) {
+      const high = this.#tour ? this.#touring(now) : 0;
+      if (id !== this.#seen || this.#blend || this.#tour) {
         this.#seen = id;
-        map.jumpTo(this.#blended(this.#camera(), now));
+        const cam = this.#blended(this.#camera(), now);
+        map.jumpTo(this.#tour ? between(cam, this.#tour.cam, high) : cam);
       }
     }
     const p = map.project([car.here.lon, car.here.lat]), { w, h } = this.#size;
@@ -422,6 +515,7 @@ export class ReliefMap {
   // -------------------------------------------------------------- Tracé
 
   set route(r) {
+    if (this.map) this.#endTour();
     this.#route = r;
     this.#split = this.#trimmed = -1e9;
     this.#turnAt = null;
