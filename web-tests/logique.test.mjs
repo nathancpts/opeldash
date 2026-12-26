@@ -29,6 +29,8 @@ import { mapStyle, roadColors } from '../web/js/map-style.js';
 import { share } from '../web/js/draw.js';
 import { SimulatedDrive, demoRoute, speedPlan } from '../web/js/demo.js';
 import { isOver } from '../web/js/model.js';
+import { Garage, money, pace, readCars } from '../web/js/garage.js';
+import { chargeTime, choose, fits, oversized, readChargers, readTariff, useful } from '../web/js/charge.js';
 
 const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, `${m ?? ''} ${a} au lieu de ${b} (± ${e})`);
 const fix = (o) => ({ lat: 48.87, lon: 2.33, speed: 0, course: null, accuracy: 5, altitude: null, time: Date.now(), ...o });
@@ -770,4 +772,56 @@ test('recherche : les magasins d’une même enseigne, du plus proche au plus lo
   const list = [at('Lidl', 49.1, 'loin'), at('Lyon', 45.76, 'ville'), at('Lidl', 49.3, 'très loin'), at('LIDL', 48.891, 'à côté')];
   assert.deepEqual(nearestFirst(list, near).map((r) => r.detail), ['à côté', 'ville', 'loin', 'très loin']);
   assert.deepEqual(nearestFirst(list, null), list);
+});
+
+test('ta voiture : consommation, autonomie et niveau qui baisse', () => {
+  const s = { engine: 'fuel', thirst: 6, tank: 45, battery: 52, draw: 16, power: 100, plug: 'ccs' }, car = new Garage(s);
+  assert.equal(car.part, null);
+  assert.equal(car.range(), null);
+  // Un litre de plus dans les bouchons que sur une route tranquille, et plus à 130 qu'à 80.
+  assert.ok(pace(15, false) > pace(50, false) && pace(130, false) > pace(80, false));
+  assert.ok(pace(130, true) > 1.4 && pace(50, true) < 1, 'l’électrique aime la ville et craint l’autoroute');
+  near(car.need({ meters: 100000, seconds: 6000 }), 5.4, 0.3);
+  car.part = 0.5;
+  near(car.range() / 1000, 375, 1);
+  car.burn(100000, 6000);
+  near(car.part, 0.5 - 5.4 / 45, 0.01);
+  s.engine = 'electric';
+  assert.deepEqual([car.unit, car.full], ['kWh', 52]);
+  const mild = car.need({ meters: 100000, seconds: 3600 }, 18), cold = car.need({ meters: 100000, seconds: 3600 }, -2);
+  assert.ok(cold > mild * 1.1 && cold < mild * 1.25, 'le froid use la batterie');
+  assert.deepEqual([money(0.7449), money(9.9), money(41.6)], ['0,74 €', '9,90 €', '42 €']);
+  store.remove?.('level');
+});
+
+test('consommations officielles : une ligne par motorisation', () => {
+  const row = (o) => ({ Marque: 'DACIA', 'Libellé_modèle': 'SANDERO', Energie: 'ESSENCE', Puissance_maximale: 67, Conso_vitesse_mixte_Min: 5.1, Conso_vitesse_mixte_Max: 5.5, ...o });
+  const cars = readCars({ results: [row(), row({ Conso_vitesse_mixte_Min: 5.3 }), row({ Energie: 'ESS+G.P.L.', Puissance_maximale: 74 }), row({ Energie: 'ELECTRIC', Conso_vitesse_mixte_Min: null }), row({ Conso_vitesse_mixte_Min: 0 })] });
+  assert.equal(cars.length, 2);
+  assert.deepEqual([cars[0].name, cars[0].fuel, cars[0].horses, cars[0].thirst], ['Dacia Sandero', 'e10', 91, 5.9]);
+  assert.equal(cars[1].fuel, 'gplc');
+  assert.deepEqual(readCars(null), []);
+});
+
+test('bornes : le prix est lu comme chaque réseau l’écrit', () => {
+  const all = { '0,39€ / kWh': 0.39, '0,44 € HT / kWh': 0.528, '0.69€ / kwh': 0.69, '52 c€ / kWh': 0.52, '59 cts/kWh': 0.59, '0.25': 0.25, '0,35 €/kWh puis 0,10 €/min': 0.35 };
+  for (const [text, v] of Object.entries(all)) assert.equal(readTariff(text), v, text);
+  for (const text of ['', null, 'https://exemple.fr/tarifs', 'Gratuit', '1 € / heure', 'Payant', '45 € / kWh']) assert.equal(readTariff(text), null, String(text));
+});
+
+test('bornes : adaptées à ta voiture, la moins chère d’abord', () => {
+  const at = (lat, o) => ({ nom_enseigne: 'LIDL', nom_operateur: '', nom_station: '', adresse_station: '3 RUE HOCHE', consolidated_commune: 'NANTERRE', consolidated_longitude: 2.2, consolidated_latitude: lat, tarification: '0,39€ / kWh', gratuit: 'false', prise_type_combo_ccs: 'true', prise_type_chademo: 'false', prise_type_2: 'false', condition_acces: 'Accès libre', horaires: '24/7', kw: 150, bas: 50, n: 2, ...o });
+  const list = readChargers({ results: [at(48.9), at(48.9001, { kw: 180, n: 1 }), at(48.92, { nom_enseigne: 'IONITY GMBH', tarification: null, kw: 350, n: 6 }), at(48.93, { nom_enseigne: 'Mairie', tarification: '0,52 €/kWh', kw: 50 }), at(48.94, { nom_enseigne: 'Rue', prise_type_combo_ccs: 'false', prise_type_2: 'true', kw: 22 }), at(48.95, { nom_enseigne: 'Tesla', tarification: null, kw: 150 }), at(48.96, { condition_acces: 'Accès réservé' }), at(48.97, { consolidated_latitude: null })] }, { lat: 48.9, lon: 2.2 });
+  assert.equal(list.length, 5, 'deux lignes d’une même station n’en font qu’une, une borne réservée ne compte pas');
+  assert.deepEqual([list[0].name, list[0].kw, list[0].points, list[0].sure], ['Lidl', 180, 3, true]);
+  assert.deepEqual([list[1].name, list[1].sure], ['Ionity', false]);
+  const car = { power: 115, plug: 'ccs' };
+  assert.ok(oversized(list[1], car) && !oversized(list[0], car), '350 kW ne servent à rien à une voiture qui en prend 115');
+  assert.equal(useful(list[1], car), 115);
+  assert.ok(!fits(list[3], car), 'une prise de rue ne recharge pas vite');
+  assert.deepEqual(choose(list, car).map((s) => s.name), ['Lidl', 'Tesla Superchargeur', 'Mairie']);
+  assert.deepEqual(choose(list, car, true).map((s) => s.name), ['Lidl', 'Tesla Superchargeur', 'Mairie', 'Ionity']);
+  // Rien d'adapté : mieux vaut une borne trop puissante que pas de borne.
+  assert.ok(choose(list, { power: 30, plug: 'ccs' }).length >= 3);
+  near(chargeTime(35, 100), 34, 1);
 });

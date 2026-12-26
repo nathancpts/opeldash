@@ -88,6 +88,7 @@ export function mapStyle(night, tone = 'blue') {
       goal: { type: 'geojson', data: EMPTY },
       hazard: { type: 'geojson', data: EMPTY },
       incidents: { type: 'geojson', data: EMPTY },
+      energy: { type: 'geojson', data: EMPTY },
     },
     sky: {
       'sky-color': c.sky[0], 'horizon-color': c.sky[1], 'fog-color': c.sky[2],
@@ -176,6 +177,16 @@ export function mapStyle(night, tone = 'blue') {
         layout: { 'icon-image': ['concat', 'hazard-', ['get', 'kind']], 'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.62, 16, 1], 'icon-allow-overlap': ['step', ['zoom'], false, 14, true], 'icon-anchor': 'bottom', 'icon-padding': 2, 'symbol-sort-key': ['get', 'rank'] },
       },
       { id: 'goal', type: 'symbol', source: 'goal', layout: { 'icon-image': 'goal', 'icon-anchor': 'bottom', 'icon-size': 0.62, 'icon-allow-overlap': true, 'icon-ignore-placement': true } },
+      // Stations et bornes, avec leur prix : la moins chère en vert, celle que tu touches en bleu.
+      {
+        id: 'energy', type: 'symbol', source: 'energy',
+        layout: {
+          'icon-image': ['concat', 'price-', ['get', 'look']], 'icon-text-fit': 'both', 'icon-text-fit-padding': [0, 3, 0, 3], 'icon-padding': 1,
+          'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': ['match', ['get', 'look'], ['best', 'on'], 19, 16], 'text-anchor': 'bottom', 'text-offset': [0, -0.72], 'text-padding': 0,
+          'symbol-sort-key': ['get', 'rank'], 'text-max-width': 40,
+        },
+        paint: { 'text-color': ['match', ['get', 'look'], 'plain', night ? '#f2f5fb' : '#12161f', 'dim', night ? '#8d97a8' : '#7d8796', '#ffffff'] },
+      },
       // Image vide : elle réserve la place autour de la prochaine manœuvre, aucun nom ne vient dessus.
       { id: 'turn-room', type: 'symbol', source: 'turn', filter: ['==', ['geometry-type'], 'Point'], layout: { 'icon-image': 'room', 'icon-allow-overlap': true } },
     ],
@@ -258,6 +269,32 @@ export function mapImages(map, night) {
   add('shield-yellow', shield('#ffd21f', '#1b1f27'), stretch);
   add('shield-green', shield('#0f8a4b', '#ffffff'), stretch);
   add('shield-blue', shield('#1f5fd0', '#ffffff'), stretch);
+  // Étiquette de prix : une bulle qui s'étire avec le nombre, posée sur la carte par sa pointe.
+  const tag = (fillStyle, edge) => draw(44, 44, (c) => {
+    c.shadowColor = 'rgba(0,0,0,.38)';
+    c.shadowBlur = 7;
+    c.shadowOffsetY = 2;
+    c.beginPath();
+    c.roundRect(5, 4, 34, 28, 10);
+    c.moveTo(16.5, 31.5);
+    c.lineTo(22, 39);
+    c.lineTo(27.5, 31.5);
+    c.fillStyle = edge;
+    c.fill();
+    c.shadowColor = 'transparent';
+    c.beginPath();
+    c.roundRect(6.6, 5.6, 30.8, 24.8, 8.6);
+    c.moveTo(18.4, 30);
+    c.lineTo(22, 36);
+    c.lineTo(25.6, 30);
+    c.fillStyle = fillStyle;
+    c.fill();
+  });
+  const bubble = { stretchX: [[30, 32], [56, 58]], stretchY: [[32, 36]], content: [22, 14, 66, 60] };
+  add('price-plain', tag(night ? '#1c2333' : '#ffffff', night ? '#5a6780' : '#aeb7c4'), bubble);
+  add('price-dim', tag(night ? '#151a26' : '#eef1f5', night ? '#38435a' : '#c9d0da'), bubble);
+  add('price-best', tag('#12934c', '#ffffff'), bubble);
+  add('price-on', tag('#1f6bff', '#ffffff'), bubble);
   spotImages(draw, add, night);
   for (const [kind, k] of Object.entries(KINDS)) add('hazard-' + kind, draw(44, 52, (c) => sign(c, k)));
   add('room', draw(110, 84, () => {}));

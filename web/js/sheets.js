@@ -11,23 +11,17 @@ import { ROUTE_TONES } from './map-style.js';
 import { MAX_WIDGETS } from './model.js';
 import { safe } from './music.js';
 import { DEMO_KEY, FREE, googlePage } from './details.js';
+import { FORMATS, asPlace, energySheet, garageSheet, pins } from './energy-view.js';
+import { MODELS, findCars, money } from './garage.js';
 import { MARKS, SLOTS, markFor, searchPlaces, wazeWeb } from './places.js';
 import { signs, travelTime } from './route.js';
-import { FUELS, byPrice } from './services.js';
+import { FUELS } from './services.js';
 import { PAINTS } from './vehicle.js';
 import { arrive, fromSpot, lastTouched, leave } from './spring.js';
 import { REASONS } from './player.js';
 import { packUp, takeBack } from './transfer.js';
 import { VERSION } from './version.js';
 import { VOICES } from './voice.js';
-
-const price = (v) => decimal(v, 3) + ' €';
-
-function age(time) {
-  if (!time) return '';
-  const h = Math.floor((Date.now() - time) / 3600000);
-  return h < 1 ? 'à l’instant' : h < 24 ? `il y a ${h} h` : `il y a ${Math.floor(h / 24)} j`;
-}
 
 /** Numéros de rubriques et boutons ronds au bout d'une ligne. */
 const small = (attrs, name, label) => `<button class="edit" ${attrs} aria-label="${label}">${icon(name, '2.3rem', 2.2)}</button>`;
@@ -52,7 +46,7 @@ export class Sheets {
     this.root = root;
     this.model = model;
     this.updates = updates;
-    model.on('sheet', (n) => this.open(n)).on('ask', (slot) => this.open('address', { id: slot })).on('place', (p) => this.open('place', p)).on('editPlace', (id) => {
+    model.on('sheet', (n, arg = null) => this.open(n, arg)).on('ask', (slot) => this.open('address', { id: slot })).on('place', (p) => this.open('place', p)).on('editPlace', (id) => {
       const p = model.places.find(id);
       if (p) this.open('keep', { id, place: p, label: p.label, mark: p.mark, chosen: true }); else this.open('address', { id });
     }).on('close', () => this.close());
@@ -71,6 +65,8 @@ export class Sheets {
       }, 80), { passive: true });
     }
     model.fuel.on('change', renew('fuel'));
+    model.charge.on('change', renew('fuel'));
+    model.garage.on('change', renew('fuel', 'garage'));
     model.places.on('change', renew('destination', 'settings'));
     model.settings.on('change', () => this.#name && this.#fill());
     model.on('hazards', renew('hazards'));
@@ -80,10 +76,15 @@ export class Sheets {
     updates.on('change', renew('settings'));
     root.addEventListener('click', (e) => this.#click(e));
     root.addEventListener('input', (e) => this.#input(e));
-    root.addEventListener('change', (e) => { if (e.target.name === 'driver') model.settings.driver = e.target.value.trim(); });
+    root.addEventListener('change', (e) => {
+      if (e.target.name === 'driver') model.settings.driver = e.target.value.trim();
+      const { range } = e.target.dataset, v = +e.target.value;
+      if (range === 'level') model.garage.part = v / 100; else if (range) model.settings[range] = v;
+    });
     root.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       e.target.blur();
+      if (e.target.name === 'model') return;
       if (e.target.name === 'label') this.#keep();
       else if (e.target.type === 'search') {
         const mine = this.model.places.match(this.#search.text)[0];
@@ -105,15 +106,19 @@ export class Sheets {
     document.body.classList.add('sheeted');
     const title = {
       destination: this.#stop ? 'Ajouter un arrêt' : 'Où va-t-on ?', address: arg?.id in SLOTS ? `Adresse : ${SLOTS[arg.id].title}` : arg?.id ? 'Changer l’adresse' : 'Ajouter une adresse',
-      keep: arg?.id ? 'Modifier l’adresse' : 'Enregistrer cette adresse', place: arg?.label ?? arg?.name, fuel: 'Essence', settings: 'Réglages',
+      keep: arg?.id ? 'Modifier l’adresse' : 'Enregistrer cette adresse', place: arg?.label ?? arg?.name, fuel: 'Énergie', garage: arg?.first ? 'Quelle est ta voiture ?' : 'Ta voiture', settings: 'Réglages',
       noWaze: 'Waze ne s’est pas ouvert', hazards: 'Sur ton trajet', stages: `Vers ${this.model.nameOf(this.model.nav.destination)}`,
     }[name];
     const search = name === 'destination' || name === 'address';
     if (name === 'settings' && arg) this.#room = arg;
+    if (name === 'garage') this.#car = { text: '', found: [], state: 'idle', turn: this.#car.turn + 1, timer: 0 };
+    if (name === 'fuel') Object.assign(this, { pumped: null, everything: false });
+    this.#unmap(name);
     if (search && !back) this.#search = { text: '', results: [], state: 'idle', turn: this.#search.turn + 1, timer: 0 };
     if (name === 'place') this.#look(arg, from);
     const canReturn = name === 'place' && this.#from, field = search ? `<label class="field">${icon('search', '2.8rem', 2.6)}<input type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Chercher un lieu" value="${safe(this.#search.text)}">${CLEAR}</label>`
-      : name === 'keep' ? `<label class="field">${icon('tag', '2.6rem', 2.3)}<input type="text" name="label" data-case="words" enterkeyhint="done" maxlength="28" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Son nom : Maman, Salle de sport…" value="${safe(arg.label ?? '')}">${CLEAR}</label>` : '';
+      : name === 'keep' ? `<label class="field">${icon('tag', '2.6rem', 2.3)}<input type="text" name="label" data-case="words" enterkeyhint="done" maxlength="28" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Son nom : Maman, Salle de sport…" value="${safe(arg.label ?? '')}">${CLEAR}</label>`
+      : name === 'garage' ? `<label class="field">${icon('car', '2.8rem', 2.3)}<input type="text" name="model" enterkeyhint="done" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Chercher : Sandero, Corsa, Renault 5…" value="">${CLEAR}</label>` : '';
     this.root.innerHTML = `<div class="scrim" data-close></div><section class="sheet glass ${name}" role="dialog" aria-label="${safe(title)}">
       <header>${canReturn ? `<button class="return" data-return aria-label="Retour">${icon('chevron-left', '3rem', 2.6)}</button>` : ''}<h2>${safe(title)}</h2><button class="close" data-close aria-label="Fermer" style="align-self:center">${icon('x', '2.3rem', 2.9)}</button></header>
       ${field}
@@ -124,13 +129,13 @@ export class Sheets {
       this.root.lastElementChild.classList.add(back ? 'from-back' : 'from-next');
     } else this.#door = lastTouched();
     // Le clavier s'ouvre dans le même geste que le toucher.
-    if (field && !back) {
+    if (field && !back && name !== 'garage') {
       const input = this.root.querySelector('input');
       quiet(input);
       input.focus({ preventScroll: true });
       input.setSelectionRange?.(input.value.length, input.value.length);
     }
-    if (name === 'fuel') this.model.fuel.update(this.model.here, this.model.settings.fuel);
+    if (name === 'fuel') this.model.refuel();
     this.#fill();
     if (again) return;
     // La fenêtre sort du bouton touché, puis ses lignes se posent l'une après l'autre.
@@ -145,6 +150,7 @@ export class Sheets {
   close() {
     if (!this.#name) return;
     this.#name = null;
+    this.#unmap();
     document.body.classList.remove('sheeted');
     document.activeElement?.blur?.();
     const old = [...this.root.children], [scrim, sheet] = old;
@@ -160,7 +166,7 @@ export class Sheets {
     // On ne retire pas le champ que tu es en train de remplir.
     if (this.#name === 'settings' && ['driver', 'tomtom', 'google'].includes(document.activeElement?.name)) return;
     const top = body.scrollTop, secret = 'input[type="password"]', typed = body.querySelector(secret)?.value;
-    ({ destination: () => this.#places(body), address: () => this.#places(body), fuel: () => this.#fuel(body), settings: () => this.#settings(body), hazards: () => this.#hazards(body), stages: () => this.#stages(body), noWaze: () => this.#noWaze(body), place: () => this.#place(body), keep: () => this.#naming(body) })[this.#name]();
+    ({ destination: () => this.#places(body), address: () => this.#places(body), fuel: () => this.#energy(body), garage: () => this.#garage(body), settings: () => this.#settings(body), hazards: () => this.#hazards(body), stages: () => this.#stages(body), noWaze: () => this.#noWaze(body), place: () => this.#place(body), keep: () => this.#naming(body) })[this.#name]();
     body.scrollTop = top;
     const field = body.querySelector(secret);
     if (typed && field) field.value = typed;
@@ -191,12 +197,24 @@ export class Sheets {
     }
     const add = line({ dot: 'map-pin-plus', color: 'c-grey', title: 'Ajouter une adresse', detail: 'Autant que tu veux, avec le nom de ton choix', attrs: 'data-new' });
     const empty = Object.entries(SLOTS).filter(([k]) => !places[k]).map(([k, v]) => line({ dot: v.icon, color: MARKS[v.icon].color, title: v.title, detail: 'Ajouter l’adresse', attrs: `data-slot="${k}"` })).join('');
-    body.innerHTML = (going ? `<div class="group">${places.all.map(mine).join('')}${empty}${add}${line({ dot: 'fuel', color: 'c-green', title: 'Essence', detail: 'Prix en direct autour de toi', attrs: 'data-open="fuel"' })}</div>` : '')
+    body.innerHTML = (going ? `<div class="group">${places.all.map(mine).join('')}${empty}${add}${line({ dot: 'fuel', color: 'c-green', title: 'Énergie', detail: this.model.garage.electric ? 'Bornes de recharge et leur prix' : 'Prix des carburants autour de toi', attrs: 'data-open="fuel"' })}</div>` : '')
       + (places.recents.length
         ? `<h3>Récents</h3><div class="group">${places.recents.map((p, i) => line({ dot: 'clock', color: 'c-violet', title: p.name, detail: p.detail, far: written(distance(here, p)), attrs: `data-recent="${i}"`, edit: going ? small(`data-pin="${i}"`, 'bookmark-plus', 'Enregistrer') + small(`data-forget="${i}"`, 'x', 'Retirer') : '' })).join('')}</div>` : '');
   }
 
   #input(e) {
+    const { range } = e.target.dataset;
+    if (range) {
+      // Sous le doigt, seul le nombre change : la feuille se redessine quand il se lève.
+      const { min, max, value } = e.target, read = this.root.querySelector(`[data-read="${range}"]`);
+      e.target.style.setProperty('--p', ((value - min) / (max - min)) * 100 + '%');
+      if (read) read.textContent = FORMATS[range](+value);
+      return;
+    }
+    if (e.target.name === 'model') {
+      this.#seek(e.target.value);
+      return;
+    }
     if (e.target.name === 'label') {
       this.#arg.label = e.target.value;
       if (!this.#arg.chosen) {
@@ -275,7 +293,7 @@ export class Sheets {
     this.#details = undefined;
     this.#eta = null;
     const still = () => this.#name === 'place' && this.#arg === place;
-    travelTime(this.model.here, place, this.model.avoid).then((t) => {
+    travelTime(this.model.here, place, this.model.avoid, true).then((t) => {
       this.#eta = t;
       if (still()) this.#fill();
     }, () => {});
@@ -287,6 +305,7 @@ export class Sheets {
 
   #place(body) {
     const p = this.#arg, d = this.#details, { places, here, details } = this.model, mine = places.at(p);
+    const cost = this.#eta && this.model.fare(this.#eta);
     const today = (new Date().getDay() + 6) % 7, star = (n) => `<span class="stars" style="--full:${(n / 5) * 100}%"></span>`;
     const facts = [d?.rating ? `<b class="note1">${decimal(d.rating, 1)}</b>${star(d.rating)}<span>(${d.votes.toLocaleString('fr-FR')} avis)</span>` : '', d?.type ? `<span>${safe(d.type)}</span>` : '', d?.price ? `<span>${d.price}</span>` : ''].filter(Boolean);
     const tel = d?.phone?.replace(/[^\d+]/g, ''), site = /^https?:/.test(d?.site ?? '') ? d.site : '';
@@ -294,7 +313,7 @@ export class Sheets {
     body.innerHTML = `${d === undefined ? '<div class="photos wait"><i></i></div>' : photos.length ? `<div class="photos">${photos.map((x) => `<figure><img src="${safe(x.src)}" alt="" loading="lazy" draggable="false">${x.by ? `<figcaption>${safe(x.by)}</figcaption>` : ''}</figure>`).join('')}</div>` : ''}
       ${facts.length ? `<div class="facts">${facts.join('<i>·</i>')}</div>` : ''}
       <div class="spot"><span class="cut">${safe([mine && mine.label !== p.name ? p.name : '', d?.address || p.detail].filter(Boolean).join(', '))}</span>${d?.now ? `<b class="${d.now.open ? 'green' : 'red'}">${safe(d.now.text)}</b>` : ''}</div>
-      <div class="goes"><button class="main-button go-blue" data-go>${icon(this.#stop ? 'map-pin-plus' : 'navigation', '2.4rem', 2.4)}${this.#stop ? 'Ajouter l’arrêt' : 'Y aller'}<span>${[this.#eta ? duration(this.#eta) : '', written(distance(here, p))].filter(Boolean).join(' · ')}</span></button>
+      <div class="goes"><button class="main-button go-blue" data-go>${icon(this.#stop ? 'map-pin-plus' : 'navigation', '2.4rem', 2.4)}${this.#stop ? 'Ajouter l’arrêt' : 'Y aller'}<span>${(this.#eta ? [duration(this.#eta.seconds), written(this.#eta.meters), cost && `environ ${money(cost.euros)}`] : [written(distance(here, p))]).filter(Boolean).join(' · ')}</span></button>
         <button class="big" ${mine ? `data-edit="${mine.id}"` : 'data-save'} aria-label="${mine ? 'Modifier' : 'Enregistrer'}">${icon(mine ? 'bookmark' : 'bookmark-plus', '2.7rem', 2.2)}</button>
         ${tel ? `<a class="big" href="tel:${tel}" aria-label="Appeler">${icon('phone', '2.6rem', 2.2)}</a>` : ''}${site ? `<a class="big" href="${safe(site)}" target="_blank" rel="noopener" aria-label="Site web">${icon('globe', '2.6rem', 2.1)}</a>` : ''}</div>
       ${d?.about ? `<p class="about">${safe(d.about)}</p>` : ''}
@@ -304,16 +323,83 @@ export class Sheets {
       ${d?.from === 'google' ? '<p class="foot">Source : Google Maps</p>' : d !== undefined && !details.key ? '<p class="foot">Pour les voir ici directement : Réglages › Adresses › Fiches Google.</p>' : ''}`;
   }
 
-  // -------------------------------------------------------------- Essence
+  // -------------------------------------------------------------- Énergie
 
-  #fuel(body) {
-    const { fuel, settings } = this.model, best = fuel.cheapest?.id;
-    this.root.querySelector('.via').innerHTML = `<div class="chips">${Object.entries(FUELS).map(([k, v]) => `<button data-set="fuel:${k}" class="${settings.fuel === k ? 'on' : ''}">${v}</button>`).join('')}</div>`;
-    const list = [...fuel.stations].sort(byPrice);
-    body.innerHTML = (list.length
-      ? `<div class="group">${list.map((s) => `<div class="line" role="button" data-station="${s.id}"><span class="cost ${s.id === best ? 'green' : ''}">${price(s.price)}</span><div class="txt"><b class="cut">${safe(s.address)}</b><span class="cut">${safe([s.city, age(s.updated)].filter(Boolean).join(' · '))}</span></div><span class="far">${written(s.distance)}</span></div>`).join('')}</div>`
-      : `<div class="empty">${fuel.loading ? 'Recherche des stations…' : fuel.failed ? 'Prix indisponibles pour l’instant' : 'Aucune station à moins de 20 km'}</div>`)
-      + '<p class="foot">Prix officiels déclarés par les stations (data.economie.gouv.fr).</p>';
+  /** Station choisie, et bornes trop puissantes montrées ou non. */
+  pumped = null;
+  everything = false;
+  #surveyed = '';
+
+  #energy(body) {
+    const { model } = this, view = energySheet(model, { picked: this.pumped, all: this.everything }), list = pins(model, this.everything, this.pumped);
+    this.root.querySelector('.via').innerHTML = view.via;
+    body.innerHTML = view.body;
+    document.body.classList.add('mapped');
+    model.emit('pins', list);
+    const id = [model.garage.electric, model.settings.fuel, this.everything, list.length > 0].join();
+    if (!list.length || id === this.#surveyed) return;
+    this.#surveyed = id;
+    // La carte recule pour montrer les moins chères et les plus proches, à côté du panneau.
+    requestAnimationFrame(() => {
+      const sheet = this.root.querySelector('.sheet')?.getBoundingClientRect(), wide = innerWidth > innerHeight;
+      if (sheet) model.emit('survey', [model.here, ...list.slice(0, 8)], wide ? { left: sheet.width + 14 } : { bottom: innerHeight - sheet.top });
+    });
+  }
+
+  /** La feuille « Énergie » se ferme : les prix quittent la carte, qui revient sur la voiture. */
+  #unmap(next = null) {
+    if (next === 'fuel' || !document.body.classList.contains('mapped')) return;
+    document.body.classList.remove('mapped');
+    this.#surveyed = '';
+    this.model.emit('pins', null);
+  }
+
+  /** Prix touché sur la carte : sa ligne s'ouvre dans la liste. */
+  pick(id) {
+    if (this.#name !== 'fuel') return;
+    this.pumped = this.pumped === id ? null : id;
+    this.#fill();
+    this.root.querySelector('.pump.on')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+
+  // -------------------------------------------------------------- Ta voiture
+
+  #car = { text: '', found: [], state: 'idle', turn: 0, timer: 0 };
+
+  #garage(body) {
+    body.innerHTML = garageSheet(this.model, this.#car);
+    // « C'est bon » reste toujours sous la main, même quand la liste défile.
+    const sheet = body.parentElement, acts = body.querySelector('.acts');
+    sheet.querySelector(':scope > .acts')?.remove();
+    if (acts) sheet.append(acts);
+  }
+
+  /** Cherche un modèle : les électriques tout de suite, les autres dans les mesures officielles. */
+  #seek(text) {
+    const c = this.#car, turn = ++c.turn;
+    c.text = text;
+    c.state = 'busy';
+    clearTimeout(c.timer);
+    if (text.trim().length < 2) Object.assign(c, { found: [], state: 'idle' });
+    else {
+      c.timer = setTimeout(async () => {
+        const found = await findCars(text).catch(() => []);
+        if (turn !== c.turn) return;
+        Object.assign(c, { found, state: 'done' });
+        if (this.#name === 'garage') this.#fill();
+      }, 350);
+    }
+    this.#fill();
+  }
+
+  /** Modèle choisi : la recherche s'efface et ses chiffres apparaissent. */
+  #parked() {
+    Object.assign(this.#car, { text: '', found: [], state: 'idle' });
+    const field = this.root.querySelector('input[name="model"]');
+    field.value = '';
+    field.blur();
+    this.#fill();
+    this.root.querySelector('.body').scrollTop = 0;
   }
 
   // -------------------------------------------------------------- Waze absent
@@ -338,11 +424,12 @@ export class Sheets {
 
   /** Ce qu'il reste à faire, dans l'ordre : chaque manœuvre et chaque perturbation, avec sa distance depuis la voiture. */
   #stages(body) {
-    const { nav, alerts, arrival, time, after } = this.model, p = nav.progress, name = this.model.nameOf(nav.destination);
+    const { nav, alerts, arrival, time, after, garage } = this.model, p = nav.progress, name = this.model.nameOf(nav.destination);
     if (!p) return;
+    const cost = this.model.fare({ meters: p.remaining, seconds: p.seconds, paying: nav.route.paying * (p.remaining / nav.route.line.length) });
     const list = [...nav.route.steps.slice(p.index).filter((s) => !s.leaving).map((step) => ({ at: step.at, step })), ...alerts.ahead.map((h) => ({ at: Math.max(p.along, h.start), h }))].sort((a, b) => a.at - b.at);
-    const facts = [clock(time + arrival.seconds * 1000), 'arrivée', duration(arrival.seconds), arrival.delay >= 60 ? `dont ${duration(arrival.delay)} de bouchons` : 'de route', written(p.remaining), nav.route.tolls ? 'avec péage' : 'à faire'];
-    this.#list(body, list.map(({ at, h }) => h?.id ?? at | 0).join(), () => `<div class="recap">${[0, 1, 2].map(() => '<div><b class="wide" data-live></b><span data-live></span></div>').join('')}</div>
+    const facts = [clock(time + arrival.seconds * 1000), 'arrivée', duration(arrival.seconds), arrival.delay >= 60 ? `dont ${duration(arrival.delay)} de bouchons` : 'de route', written(p.remaining), nav.route.tolls ? 'avec péage' : 'à faire', ...(cost ? [money(cost.euros), nav.route.paying > 500 ? `sans le péage, ${money(cost.tolls)}` : garage.electric ? 'de recharge' : 'de carburant'] : [])];
+    this.#list(body, list.map(({ at, h }) => h?.id ?? at | 0).join() + !!cost, () => `<div class="recap ${cost ? 'four' : ''}">${facts.filter((_, i) => i % 2 === 0).map(() => '<div><b class="wide" data-live></b><span data-live></span></div>').join('')}</div>
       <div class="acts three"><button class="main-button danger" data-halt>Arrêter</button><button class="main-button" data-stop>${icon('map-pin-plus', '2.3rem', 2.3)}Ajouter un arrêt</button><button class="main-button" data-whole>${icon('route', '2.3rem', 2.3)}Tout voir</button></div>
       <div class="group">${list.map(({ step, h }) => {
         if (h) return this.#hazard(h);
@@ -484,10 +571,34 @@ export class Sheets {
     }
     else if ((b = hit('slot'))) model.goTo(b.dataset.slot);
     else if ((b = hit('open'))) this.open(b.dataset.open);
-    else if ((b = hit('station'))) {
-      const s = model.fuel.stations.find((x) => x.id === b.dataset.station);
+    else if ((b = hit('leave'))) {
       // En plein trajet, on ne fait que passer à la pompe : la destination reste la même.
-      if (s) model.stopBy({ name: `Station, ${s.city}`, detail: s.address, lat: s.lat, lon: s.lon });
+      const p = asPlace(model, b.dataset.leave);
+      if (p) model.stopBy(p);
+    } else if ((b = hit('pump'))) this.pick(b.dataset.pump);
+    else if ((b = hit('all'))) {
+      this.everything = b.dataset.all === '1';
+      this.#fill();
+    } else if (hit('full')) {
+      model.garage.part = 1;
+      model.say(model.garage.electric ? 'Batterie pleine' : 'Réservoir plein');
+    } else if (hit('car')) this.open('garage');
+    else if (hit('later')) {
+      this.close();
+      model.say('Quand tu veux : Réglages › Trajet › Ta voiture', 6000);
+    } else if ((b = hit('engine'))) {
+      if (b.dataset.engine === 'electric') settings.engine = 'electric';
+      else {
+        settings.fuel = b.dataset.engine;
+        settings.engine = 'fuel';
+      }
+    } else if ((b = hit('model'))) {
+      model.garage.take(MODELS.find((m) => m.name === b.dataset.model));
+      this.#parked();
+    } else if ((b = hit('found'))) {
+      const c = this.#car.found[b.dataset.found];
+      Object.assign(settings, { fuel: c.fuel, engine: 'fuel', carName: c.name, thirst: Math.min(25, Math.max(2, c.thirst)) });
+      this.#parked();
     } else if (hit('guide')) {
       const p = this.#arg;
       this.close();
@@ -574,7 +685,7 @@ const ROOMS = {
       ${u.row('car', 'c-red', 'Les autoroutes', '', u.toggle('avoidHighways'))}
       ${u.row('ship', 'c-blue', 'Les ferries', '', u.toggle('avoidFerries'))}</div>
       <h3>Voiture</h3><div class="group">
-      ${u.tall('fuel', 'c-green', 'Carburant', '', u.chips('fuel', Object.entries(FUELS)))}</div>`,
+      ${u.go('data-car', 'car', 'c-green', 'Ta voiture', m.garage.known ? m.settings.carName || (m.garage.electric ? 'Électrique' : FUELS[m.settings.fuel]) : 'À remplir')}</div>`,
   },
   places: {
     title: 'Adresses', icon: 'bookmark', color: 'c-teal',
@@ -648,7 +759,7 @@ const ROOMS = {
         <h3>Changer d’icône ou réinstaller</h3><div class="group">
         ${u.row('copy', 'c-amber', 'Mes réglages', 'Adresses, clés et comptes, par le presse-papiers', '<div class="chips"><button data-pack>Copier</button><button data-unpack>Reprendre</button></div>')}
         ${sheets.packed ? '<div class="steps"><p>1. Dans Safari, ouvre <b>nathancpts.github.io/opeldash</b>, puis Partager › « Sur l’écran d’accueil ».</p><p>2. Ouvre la nouvelle icône et touche « Reprendre mes réglages ».</p><p>3. Tout est revenu ? Supprime l’ancienne icône.</p></div>' : ''}</div>
-        <p class="foot">Opel Dash ${VERSION}. Carte, itinéraires et limitations : © contributeurs OpenStreetMap, OpenFreeMap, OpenMapTiles, Valhalla (FOSSGIS). Trafic : TomTom. Adresses : Base adresse nationale et Photon. Météo : Open-Meteo. Carburants : data.economie.gouv.fr. Paroles : LRCLIB. Voix de synthèse : Supertonic. Voiture en 3D : « Car Concept », Eric Chadwick, © Darmstadt Graphics Group, CC BY 4.0, modifiée. <a href="licences.txt" target="_blank" rel="noopener">Licences</a></p>`;
+        <p class="foot">Opel Dash ${VERSION}. Carte, itinéraires et limitations : © contributeurs OpenStreetMap, OpenFreeMap, OpenMapTiles, Valhalla (FOSSGIS). Trafic : TomTom. Adresses : Base adresse nationale et Photon. Météo : Open-Meteo. Carburants : data.economie.gouv.fr. Bornes : IRVE, Open Data Réseaux Énergies. Consommations : ADEME. Paroles : LRCLIB. Voix de synthèse : Supertonic. Voiture en 3D : « Car Concept », Eric Chadwick, © Darmstadt Graphics Group, CC BY 4.0, modifiée. <a href="licences.txt" target="_blank" rel="noopener">Licences</a></p>`;
     },
   },
 };

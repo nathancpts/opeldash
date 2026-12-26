@@ -32,6 +32,11 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 - Guidage au choix : dans Opel Dash (tracé et voix) ou dans l'appli Waze. Un toucher sur la manœuvre ouvre les étapes : ajouter un arrêt, tout voir, arrêter.
 - Spotify (Premium) joué par Opel Dash lui-même, avec le lecteur officiel pour le web : l'appli Spotify ne s'ouvre pas, et la voix du guidage
   passe par-dessus la musique, même en mode silencieux. Paroles synchronisées. Trois widgets au choix, ouverts d'un toucher sur la vitesse.
+- Ta voiture : à la première ouverture, Opel Dash demande le modèle (consommations officielles de l'ADEME, une soixantaine d'électriques),
+  l'énergie et le niveau. Il annonce ensuite ce que coûte chaque trajet, et suit le niveau en roulant. À corriger dans Réglages › Trajet.
+- Énergie : prix du jour des stations pour ton carburant, ou bornes adaptées à la puissance que ta voiture accepte, la moins chère d'abord,
+  dans la liste et sur la carte. Le prix d'une borne qui ne le déclare pas est celui, habituel, de son réseau (« ≈ »).
+- L'écran ne se met jamais en veille tant que l'appli est ouverte (Réglages › Affichage pour changer).
 - Verre liquide : les blocs déforment la carte comme de vraies lentilles (dessinés par la carte graphique, `web/js/liquid.js`).
 - Fenêtre étroite à côté de Waze : la carte disparaît, le reste se range en colonne.
 - S'ouvre sans réseau, et garde les morceaux de carte déjà vus.
@@ -57,7 +62,7 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 - `node scripts/build-web.mjs dist 1.0` : prépare le dossier publié.
 - `?banc` dans l'adresse donne accès à l'appli depuis la console (`od`), `?demo` lance la démonstration.
 - Services utilisés, gratuits et sans clé : OpenFreeMap, Valhalla (FOSSGIS), Géoplateforme de l'IGN, Photon, Open-Meteo,
-  data.economie.gouv.fr, LRCLIB. Composants et licences : `web/licences.txt`.
+  data.economie.gouv.fr (carburants), Open Data Réseaux Énergies (bornes IRVE), ADEME (consommations), LRCLIB. Composants et licences : `web/licences.txt`.
 
 ---
 

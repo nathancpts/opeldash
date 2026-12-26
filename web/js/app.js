@@ -100,6 +100,9 @@ model.on('recenter', () => map.follow());
 model.on('route', (r) => { map.route = r; });
 model.on('preview', () => map.preview());
 model.on('overview', () => map.preview({ asked: true, along: model.nav.progress?.along ?? 0 }));
+model.on('pins', (list) => { map.pins = list; });
+model.on('survey', (points, room) => map.survey(points, room));
+map.onPin = (id) => sheets.pick(id);
 model.on('hazards', (list) => { map.hazards = model.nav.route ? list : []; });
 const incidents = () => {
   const { line } = model.nav.route ?? {};

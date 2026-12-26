@@ -112,7 +112,8 @@ export function readRoute(reply) {
     steps.push({ kind: 'arrive', text: 'Vous arrivez à destination', road: null, at: line.length, clip: 'm:4' });
   }
   const s = reply.trip.summary ?? {};
-  return { line, steps, time: s.time ?? line.length / 12, tolls: !!s.has_toll, shape: leg.shape };
+  const paying = leg.maneuvers.reduce((sum, m) => sum + (m.toll ? (m.length ?? 0) * 1000 : 0), 0);
+  return { line, steps, time: s.time ?? line.length / 12, tolls: !!s.has_toll, paying, shape: leg.shape };
 }
 
 /** « avenue Montaigne » : « l’avenue Montaigne » ; « D914 » : « la D914 ». */
@@ -163,13 +164,15 @@ export async function findRoute(from, to, { course = null, avoid = {}, blocked =
   }, 15000));
 }
 
-/** Durée seule, pour les boutons Maison et Travail (sans les bouchons). */
-export async function travelTime(from, to, avoid) {
+/** Durée seule, pour les boutons Maison et Travail (sans les bouchons). `full` : avec la distance et le péage. */
+export async function travelTime(from, to, avoid, full = false) {
   const r = await askValhalla('route', {
     locations: [at(from), at(to)],
     costing: 'auto',
     costing_options: options(avoid),
     directions_options: { units: 'kilometers', directions_type: 'none' },
   });
-  return r?.trip?.summary?.time ?? null;
+  const s = r?.trip?.summary;
+  if (!full) return s?.time ?? null;
+  return s ? { seconds: s.time, meters: s.length * 1000, tolls: !!s.has_toll } : null;
 }

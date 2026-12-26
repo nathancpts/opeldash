@@ -3,8 +3,10 @@ import { Alerts } from './alerts.js';
 import { listen, retune } from './audio.js';
 import { Emitter, duration, store, wait } from './base.js';
 import { CARDS } from './cards.js';
+import { ChargeService, choose } from './charge.js';
 import { Chime } from './chime.js';
 import { GAUGES } from './draw.js';
+import { Garage, HOME_PRICE, RESERVE, STREET_PRICE, TOLL, money } from './garage.js';
 import { distance } from './geo.js';
 import { LocationService } from './location.js';
 import { LyricsService } from './lyrics.js';
@@ -26,6 +28,9 @@ import { TripMeter } from './trip.js';
 import { VOICES, Voice } from './voice.js';
 
 const YES = [true, [false, true]], NO = [false, [false, true]];
+const between = (a, b) => (v) => Number.isFinite(v) && v >= a && v <= b;
+/** Valeur du milieu : un prix aberrant ne fausse rien. */
+const middle = (list) => (list.length ? [...list].sort((a, b) => a - b)[list.length >> 1] : null);
 /** Trois widgets au plus : au-delà, on ne lit plus la route. */
 export const MAX_WIDGETS = 3;
 
@@ -67,6 +72,16 @@ const SETTINGS = {
   speech: ['normal', ['slow', 'normal', 'fast']],
   loud: NO,
   fuel: ['e10', Object.keys(FUELS)],
+  // Ta voiture : vide tant que tu n'as rien dit
+  engine: ['', ['', 'fuel', 'electric']],
+  carName: ['', (v) => typeof v === 'string'],
+  thirst: [6.2, between(2, 25)],
+  tank: [45, between(15, 130)],
+  battery: [50, between(8, 150)],
+  draw: [16.5, between(8, 45)],
+  power: [100, between(3, 400)],
+  plug: ['ccs', ['ccs', 'chademo']],
+  socket: ['home', ['home', 'street']],
   // Alertes
   flow: YES,
   accidents: YES,
@@ -149,6 +164,8 @@ export class Model extends Emitter {
   weather = new WeatherService();
   limits = new LimitService();
   fuel = new FuelService();
+  charge = new ChargeService();
+  garage = new Garage(this.settings);
   places = new PlaceStore();
   details = new PlaceDetails();
   eta = new Eta();
@@ -227,6 +244,8 @@ export class Model extends Emitter {
     this.limits.on('change', touch);
     this.weather.on('change', touch);
     this.fuel.on('change', touch);
+    this.charge.on('change', touch);
+    this.garage.on('change', touch);
     this.places.on('change', touch);
     this.eta.on('change', touch);
     this.nav.on('change progress', touch).on('route', (r, again) => this.#newRoute(r, again));
@@ -306,6 +325,26 @@ export class Model extends Emitter {
     return { seconds: p.seconds + delay, delay };
   }
 
+  /** Prix du litre ou du kWh aujourd'hui, autour de toi. */
+  get unitPrice() {
+    const { garage, settings, fuel, charge } = this;
+    if (!garage.electric) return middle(fuel.stations.slice(0, 9).map((s) => s.price));
+    return settings.socket === 'home' ? HOME_PRICE : middle(choose(charge.stations, settings).slice(0, 9).map((s) => s.price)) ?? STREET_PRICE;
+  }
+
+  /** Ce que coûte un trajet : { need, unit, euros, tolls }. Rien tant que la voiture ou le prix du jour ne sont pas connus. */
+  fare({ meters, seconds, paying = 0 }) {
+    const { garage, unitPrice } = this;
+    if (!garage.known || unitPrice === null || !(meters > 0)) return null;
+    const need = garage.need({ meters, seconds }, this.weather.now?.temperature);
+    return { need, unit: garage.unit, euros: need * unitPrice, tolls: (paying / 1000) * TOLL };
+  }
+
+  /** Prix des stations ou des bornes autour d'ici, selon ta voiture. */
+  refuel() {
+    if (this.garage.electric) this.charge.update(this.here, this.settings.power); else this.fuel.update(this.here, this.settings.fuel);
+  }
+
   /** Position actuelle, sinon la dernière connue. */
   get here() { return this.gps.fix ?? this.#rough ?? PARIS; }
 
@@ -347,6 +386,7 @@ export class Model extends Emitter {
   #pause() {
     clearInterval(this.#timer);
     this.trip.save();
+    this.garage.save();
     this.tilt.stop();
     this.#lock = null; // l'iPad rend l'écran tout seul
   }
@@ -358,7 +398,7 @@ export class Model extends Emitter {
     if (this.gps.fix && this.time - this.gps.fix.time > 2500 && this.car.speed > 0 && this.car.along !== null) this.nav.coast(this.car.along, this.car.speed);
     if (this.gps.fix) {
       this.weather.update(this.here);
-      this.fuel.update(this.here, this.settings.fuel);
+      this.refuel();
       if (!this.nav.active && !this.demo) this.eta.update(this.here, this.places, this.avoid);
       if (!this.demo) this.traffic.update(this.here, { line: this.nav.route?.line, along: this.nav.progress?.along ?? 0, moving: this.gps.moving });
     }
@@ -367,7 +407,16 @@ export class Model extends Emitter {
     this.spotify.tick(this.music);
     this.#cruising();
     this.#awake();
+    this.#askCar();
     this.touch();
+  }
+
+  #asking = Date.now() + 6500;
+  /** La toute première fois, à l'arrêt : quelle est ta voiture ? */
+  #askCar() {
+    if (this.garage.known || this.demo || this.time < this.#asking || this.nav.active || this.gps.kmh > 3 || this.music || this.cards || document.body.classList.contains('sheeted') || store.get('garage.asked')) return;
+    store.set('garage.asked', true);
+    this.emit('sheet', 'garage', { first: true });
   }
 
   #cruising() {
@@ -434,7 +483,9 @@ export class Model extends Emitter {
     const { gps, nav, settings } = this;
     if (gps.moving) this.#moved = Date.now();
     this.#keep(fix);
+    const { meters, seconds } = this.trip;
     this.trip.add(fix, gps.moving);
+    if (!this.demo) this.garage.burn(this.trip.meters - meters, this.trip.seconds - seconds, this.weather.now?.temperature);
     this.limits.update(fix, gps.moving);
     this.#judge();
     nav.avoid = this.avoid;
@@ -458,7 +509,7 @@ export class Model extends Emitter {
   /** Arrivé : le trajet en trois chiffres, puis l'écran revient à la carte au bout d'une minute. */
   #arrived() {
     const { leg, trip } = this, meters = leg ? trip.meters - leg.meters : 0, rolling = leg ? trip.seconds - leg.seconds : 0;
-    this.recap = meters > 200 && rolling > 20 ? { meters, seconds: Math.max(60, (Date.now() - leg.time) / 1000), average: Math.round((meters / rolling) * 3.6) } : null;
+    this.recap = meters > 200 && rolling > 20 ? { meters, seconds: Math.max(60, (Date.now() - leg.time) / 1000), average: Math.round((meters / rolling) * 3.6), euros: this.fare({ meters, seconds: rolling })?.euros ?? null } : null;
     this.#parked = this.here;
     clearTimeout(this.#leaving);
     // Simple arrêt : la suite du trajet attend, même si l'iPad ferme l'appli entre-temps.
@@ -497,7 +548,17 @@ export class Model extends Emitter {
     this.emit('route', route);
     // À l'arrêt, on montre d'abord tout le trajet. En roulant, la prochaine consigne passe avant le spectacle.
     if (route && !again && this.gps.kmh < 15) this.emit('preview');
+    if (route && !again && !this.demo) this.#quote(route);
     if (route && !this.demo) this.traffic.update(this.here, { line: route.line, along: this.nav.progress?.along ?? 0, rush: true });
+  }
+
+  /** Au départ : ce que le trajet va coûter, et s'il faudra s'arrêter en route. */
+  #quote(route) {
+    const f = this.fare({ meters: route.line.length, seconds: route.time, paying: route.paying }), { garage } = this;
+    if (!f) return;
+    const left = garage.part === null ? null : garage.part * garage.full, short = left !== null && f.need > left - garage.full * RESERVE;
+    const cost = `Environ ${money(f.euros)} ${garage.electric ? 'de recharge' : 'de carburant'}${f.tolls >= 0.5 ? ` et ${money(f.tolls)} de péage` : ''}`;
+    this.say(short ? `${cost}. ${garage.electric ? 'Il faudra recharger' : 'Il faudra faire le plein'} en route` : cost, 7000);
   }
 
   #place() {
@@ -558,7 +619,7 @@ export class Model extends Emitter {
     if (key === 'sensors' && this.settings.sensors) this.tilt.ask();
     if (key === 'warn') this.#judge();
     if (key === 'look') this.#light();
-    if (key === 'fuel') this.fuel.update(this.here, this.settings.fuel);
+    if (key === 'fuel' || key === 'engine' || key === 'power') this.refuel();
     if (key === 'voice' && !this.settings.voice) this.voice.stop();
     if (key === 'player' || key === 'hush') this.#players();
     if (key === 'through') retune();
@@ -641,7 +702,7 @@ export class Model extends Emitter {
     this.tilt.watched = on && this.settings.widgets.includes('tilt');
     if (on) {
       if (this.tilt.watched) this.tilt.ask();
-      this.fuel.update(this.here, this.settings.fuel);
+      this.refuel();
     }
     this.touch();
   }
@@ -661,13 +722,13 @@ export class Model extends Emitter {
     return this.settings.gauge;
   }
 
-  say(text) {
+  say(text, ms = 4500) {
     this.notice = text;
     clearTimeout(this.noticeTimer);
     this.noticeTimer = setTimeout(() => {
       this.notice = null;
       this.touch();
-    }, 4500);
+    }, ms);
     this.touch();
   }
 }

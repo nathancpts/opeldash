@@ -3,12 +3,14 @@
 import { KINDS, lineColor } from './alerts.js';
 import { clock, duration, price, written } from './base.js';
 import { DataCards, el } from './cards.js';
+import { choose } from './charge.js';
 import { Cruise } from './cruise.js';
 import { GAUGES, Gauge, rgba } from './draw.js';
 import { clamp, compass } from './geo.js';
 import { icon, laneIcon, turnIcon } from './icons.js';
 import { MusicPanel, artwork, safe } from './music.js';
 import { SLOTS } from './places.js';
+import { money } from './garage.js';
 import { arrive, calm, fromSpot, glide, leave, present } from './spring.js';
 import { signs } from './route.js';
 import { skyIcon } from './services.js';
@@ -57,6 +59,7 @@ export class Home {
           <button class="back" data-do="recenter" hidden>${icon('arrow', '2.3rem')}Recentrer</button>
           <button class="round glass find" data-do="search" aria-label="Chercher une destination" hidden>${icon('search', '2.7rem', 2.5)}</button>
           <button class="round hazards" data-do="hazards" aria-label="Alertes sur le trajet" hidden>${icon('triangle-alert', '2.9rem', 2.4)}<b></b></button>
+          <button class="energy glass" data-do="fuel" aria-label="Énergie : stations et prix autour de toi"><span></span><b class="wide"></b></button>
           <button class="seg glass" data-do="swap" aria-label="Changer la vue de la carte"><b class="wide">2D</b><b class="wide">3D</b></button>
         </div>
       </div>
@@ -73,7 +76,7 @@ export class Home {
     const $ = (s) => root.querySelector(s);
     this.$ = {
       card: $('.turncard'), time: $('.time'), sky: $('.sky'), alert: $('.alert'), demo: $('.demo'), help: $('.help'), note: $('.note'), source: $('.source'),
-      back: $('.back'), seg: $('.seg'), find: $('.find'), brief: $('.brief'), clock: $('.clock'), hazards: $('.hazards'), cards: $('.cards'), dock: $('.dock'), dest: $('.dest'), speed: $('.speed'), kmh: $('.kmh'),
+      back: $('.back'), energy: $('.energy'), seg: $('.seg'), find: $('.find'), brief: $('.brief'), clock: $('.clock'), hazards: $('.hazards'), cards: $('.cards'), dock: $('.dock'), dest: $('.dest'), speed: $('.speed'), kmh: $('.kmh'),
       unit: $('.unit'), sign: $('.sign'), ring: $('.ring svg'), points: $('.ring b'), tunes: $('.tunes'),
     };
     this.gauge = new Gauge($('.gauge'));
@@ -144,7 +147,7 @@ export class Home {
     bottom(tunes, 170);
     arrive(root.querySelector('.clock'), { y: -12 * unit, s: 0.94 }, { time: 0.7, bounce: 0.2, delay: at + 130, fade: 0 });
     if (!card.hidden) arrive(card, { x: -50 * unit }, { time: 0.7, bounce: 0.16, delay: at + 60, fade: 0 });
-    arrive(seg, { x: 18 * unit }, { time: 0.6, bounce: 0.22, delay: at + 330, fade: 0 });
+    for (const n of [seg, this.$.energy]) arrive(n, { x: 18 * unit }, { time: 0.6, bounce: 0.22, delay: at + 330, fade: 0 });
     arrive(source, { x: -38 * unit }, { time: 0.6, bounce: 0.1, delay: at + 420, fade: 0 });
     setTimeout(() => this.gauge.sweep(), at + 380);
   }
@@ -293,6 +296,7 @@ export class Home {
 
     present(back, !model.following || this.map.touring, SMALL);
     const flat = model.settings.view === '2d';
+    this.#energy();
     seg.children[0].classList.toggle('on', flat);
     seg.children[1].classList.toggle('on', !flat);
     const ahead = model.nav.phase === 'guiding' ? model.alerts.ahead.length : 0;
@@ -322,6 +326,14 @@ export class Home {
     this.cruise.refresh();
   }
 
+  /** Bouton « Énergie » : le prix le plus bas du moment, pour ta voiture. */
+  #energy() {
+    const { energy } = this.$, { garage, fuel, charge, settings } = this.model, electric = garage.electric, best = electric ? choose(charge.stations, settings)[0] : fuel.cheapest;
+    html(energy.children[0], String(electric), () => icon(electric ? 'zap' : 'fuel', '2.7rem', 2.3));
+    show(energy.children[1], !!best);
+    if (best) text(energy.children[1], electric ? money(best.price) : price(best.price));
+  }
+
   /** Vue autoroute : le compteur et la musique du bas s'en vont, le panneau prend leur suite. */
   #cruise(on) {
     if (on === this.cruise.open) return;
@@ -336,8 +348,8 @@ export class Home {
 
   /** Changement de disposition : les blocs glissent, et la musique sort de sa pochette ou y rentre. */
   #rearrange(apply, music) {
-    const { dest, speed, tunes, clock: time, seg, source, back, hazards } = this.$, panel = this.panel.el, from = tunes.getBoundingClientRect();
-    glide([dest, speed, tunes, time, seg, source, back, hazards, this.$.card].filter((n) => n.offsetWidth), apply);
+    const { dest, speed, tunes, clock: time, seg, source, back, hazards, energy } = this.$, panel = this.panel.el, from = tunes.getBoundingClientRect();
+    glide([dest, speed, tunes, time, seg, energy, source, back, hazards, this.$.card].filter((n) => n.offsetWidth), apply);
     if (music === null) return;
     this.going?.cancel();
     this.going = null;
@@ -468,8 +480,8 @@ export class Home {
     const view = {
       waiting: () => `<div class="mark">${icon('loader-circle', '6rem', 2.2).replace('class="', 'class="spin ')}</div><div class="words"><b class="far say wide">Position…</b><p class="road"></p></div>${close}`,
       computing: () => `<div class="mark">${icon('loader-circle', '6rem', 2.2).replace('class="', 'class="spin ')}</div><div class="words"><b class="far say wide">Calcul…</b><p class="road"></p></div>${close}`,
-      arrived: () => `<div class="mark good">${turnIcon({ kind: 'arrive' }, '7rem')}</div><div class="words"><b class="far say wide">Arrivé</b><p class="road"></p></div>${close}${recap ? `<div class="recap">${[
-        [split(written(recap.meters)), 'parcourus'], [split(duration(recap.seconds)), 'de route'], [`${recap.average}<small>km/h</small>`, 'de moyenne'],
+      arrived: () => `<div class="mark good">${turnIcon({ kind: 'arrive' }, '7rem')}</div><div class="words"><b class="far say wide">Arrivé</b><p class="road"></p></div>${close}${recap ? `<div class="recap ${recap.euros ? 'four' : ''}">${[
+        [split(written(recap.meters)), 'parcourus'], [split(duration(recap.seconds)), 'de route'], [`${recap.average}<small>km/h</small>`, 'de moyenne'], ...(recap.euros ? [[split(money(recap.euros)), this.model.garage.electric ? 'de recharge' : 'de carburant']] : []),
       ].map(([value, label]) => `<div><b class="wide">${value}</b><span>${label}</span></div>`).join('')}</div>` : ''}${after ? `<button class="main-button go-blue onward" data-do="onward">${icon('navigation', '2.4rem', 2.4)}<span class="cut">Reprendre vers ${safe(this.model.nameOf(after))}</span></button>` : ''}`,
       failed: () => `<div class="mark bad">${icon('triangle-alert', '6rem', 2.1)}</div><div class="words"><p class="road" style="margin:0;-webkit-line-clamp:4;font-size:1.9rem"></p></div>`
         + `<div style="display:grid;gap:.8rem"><button class="close" data-do="retry" aria-label="Réessayer">${icon('refresh-cw', '2.3rem', 2.6)}</button>${close}</div>`,
@@ -490,12 +502,16 @@ export class Home {
     const { dest } = this.$, { model } = this, { nav, places, eta, fuel } = model, stop = `<button class="stop" data-do="stop" aria-label="Arrêter le trajet">${icon('x', '2.5rem', 2.8)}</button>`;
     if (nav.phase === 'guiding' && nav.progress) {
       const p = nav.progress, { seconds, delay } = model.arrival;
-      html(dest, 'guide', () => `<div class="trip" data-do="overview" role="button" aria-label="Voir tout le trajet"><div><b class="wide"></b><div class="left"><b></b><span></span></div></div>${stop}<div class="way"></div></div>`);
+      html(dest, 'guide', () => `<div class="trip" data-do="overview" role="button" aria-label="Voir tout le trajet"><div><b class="wide"></b><div class="left"><b></b><span></span><span class="cost1"></span></div></div>${stop}<div class="way"></div></div>`);
       text(dest.querySelector('.wide'), clock(model.time + seconds * 1000));
       const left = dest.querySelector('.left');
       text(left.children[0], duration(seconds));
       left.children[0].className = delay >= 480 ? 'jam' : delay >= 120 ? 'slow' : '';
       text(left.children[1], written(p.remaining));
+      // Ce qu'il reste à payer jusqu'à l'arrivée, à peu près.
+      const cost = model.demo ? null : model.fare({ meters: p.remaining, seconds: p.seconds });
+      show(left.children[2], !!cost);
+      if (cost) text(left.children[2], '≈ ' + money(cost.euros));
       this.#way(dest.querySelector('.way'), p);
       return;
     }
@@ -508,10 +524,11 @@ export class Home {
     const mine = [...Object.entries(SLOTS).map(([id, s]) => places.find(id) ?? { id, label: s.title, none: true }), ...places.saved.slice(0, 8)];
     html(dest, 'full' + mine.map((p) => p.id + p.label).join('|'), () => `<button class="go" data-do="search">${icon('search', '2.8rem', 2.6)}Où va-t-on ?</button><div class="quick">`
       + mine.map((p) => `<button data-do="place" data-id="${p.id}"><b class="cut">${safe(p.label)}</b><span></span></button>`).join('')
-      + '<button data-do="fuel"><b>Essence</b><span></span></button></div>');
+      + '<button data-do="fuel"><b>Énergie</b><span></span></button></div>');
     const labels = dest.querySelectorAll('.quick span');
     mine.forEach((p, i) => text(labels[i], p.none ? 'Ajouter' : eta.times[p.id] ? duration(eta.times[p.id]) : 'Y aller'));
-    text(labels[mine.length], fuel.cheapest ? price(fuel.cheapest.price) : 'Prix');
+    const pump = model.garage.electric ? choose(model.charge.stations, model.settings)[0] : fuel.cheapest;
+    text(labels[mine.length], pump ? (model.garage.electric ? money(pump.price) : price(pump.price)) : 'Prix');
   }
 
   /** Le trajet en une ligne : la voiture avance, les perturbations sont à leur place, en rouge ou en orange. */
