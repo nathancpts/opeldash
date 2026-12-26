@@ -1,6 +1,8 @@
 // Dessin de la carte : tuiles libres OpenFreeMap (données OpenStreetMap, schéma OpenMapTiles), sans clé.
 // Claire le jour, bleu nuit la nuit, immeubles à leur vraie hauteur, panneaux de routes à la française.
 
+import { FAMOUS, ORDER, SPOTS, spotColor, spotImage, spotImages } from './map-spots.js';
+
 const DAY = {
   land: '#e6eaf0', town: '#e2e6ed', grass: '#d3ead0', wood: '#c0dfbd', park: '#c6e6c1', sand: '#efe6d2', pitch: '#bfe0ba',
   water: '#9fd0f5', river: '#9fd0f5', waterText: '#2f75a8',
@@ -15,7 +17,8 @@ const NIGHT = {
   motorway: ['#ffb45c', '#5f3f17'], trunk: ['#e6b877', '#4f3b1e'], primary: ['#86a6e8', '#1f2f52'],
   second: ['#6480bb', '#1a2740'], minor: ['#475d8a', '#141d30'], path: '#263143', rail: '#26324a', tunnel: '#1c2740',
   build: ['#141d2d', '#30425f'], print: ['#172134', '#22304a'], text: '#dfe8f6', soft: '#93a4bf', halo: '#080c14', green: '#7fe0a8', arrow: '#a9bce0',
-  route: ['#56a5ff', '#1d57c9'], glow: '#4b9bff', road: '#4f7fe0', sky: ['#05070d', '#152238', '#0a0f18'], light: 0.34,
+  calm: { motorway: '#a37a45', trunk: '#8f7349', primary: '#566890', second: '#43547a', minor: '#334262' },
+  route: ['#4aa2ff', '#1550cc'], glow: '#3f94ff', road: '#4f7fe0', sky: ['#05070d', '#152238', '#0a0f18'], light: 0.34,
 };
 
 const TILES = 'https://tiles.openfreemap.org/';
@@ -36,9 +39,11 @@ const ROADS = [
   ['motorway', inClass('motorway'), 8.4, 'motorway', 6],
 ];
 
-const LANDMARKS = [
-  'museum', 'monument', 'castle', 'attraction', 'stadium', 'theatre', 'cinema', 'zoo', 'park', 'town_hall', 'railway', 'hospital', 'fuel',
-];
+/** Couleur des routes. Pendant un guidage, de nuit, elles s'effacent un peu : on ne voit plus que le tracé. */
+export const roadColors = (night, calm) => ROADS.map(([id, , , color]) => {
+  const c = night ? NIGHT : DAY;
+  return ['road-' + id, calm && c.calm ? c.calm[color] : c[color][0]];
+});
 
 const EMPTY = { type: 'FeatureCollection', features: [] };
 
@@ -110,7 +115,7 @@ export function mapStyle(night) {
         { id: s + '-line', type: 'line', source: s, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': c.route[0], 'line-width': wide(6.6, 3.6) } },
       ]),
       { id: 'turn-line', type: 'line', source: 'turn', filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': wide(3.2, 2) } },
-      { id: 'turn-head', type: 'symbol', source: 'turn', filter: ['==', ['geometry-type'], 'Point'], layout: { 'icon-image': 'head', 'icon-size': ['interpolate', ['exponential', 1.75], ['zoom'], 14, 0.28, 17, 0.95, 19, 2.4], 'icon-rotate': ['get', 'bearing'], 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true } },
+      { id: 'turn-head', type: 'symbol', source: 'turn', filter: ['has', 'bearing'], layout: { 'icon-image': 'head', 'icon-size': ['interpolate', ['exponential', 1.75], ['zoom'], 14, 0.28, 17, 0.95, 19, 2.4], 'icon-rotate': ['get', 'bearing'], 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true } },
 
       {
         id: 'buildings', type: 'fill-extrusion', ...src('building', { minzoom: 14 }),
@@ -137,12 +142,18 @@ export function mapStyle(night) {
         'icon-image': ['match', ['slice', ['get', 'ref'], 0, 1], ['A', 'N'], 'shield-red', 'D', 'shield-yellow', 'E', 'shield-green', 'shield-blue'],
       }, { 'text-color': ['match', ['slice', ['get', 'ref'], 0, 1], ['A', 'N', 'E', 'M'], '#ffffff', '#1b1f27'], 'text-halo-width': 0 },
       { minzoom: 10, filter: ['all', ['has', 'ref'], ['<=', ['coalesce', ['get', 'ref_length'], 9], 6], ['match', ['slice', ['get', 'ref'], 0, 1], ['A', 'N', 'D', 'E', 'M'], true, false]] }),
-      { id: 'spot', type: 'circle', ...src('poi', { minzoom: 15.5 }), filter: ['all', inClass(...LANDMARKS), ['has', 'name'], ['<=', ['coalesce', ['get', 'rank'], 99], 18]], paint: { 'circle-radius': 4.5, 'circle-color': ['match', ['get', 'class'], 'fuel', '#1fb864', 'hospital', '#ff3b30', 'park', c.green, '#7a6cf0'], 'circle-stroke-color': c.halo, 'circle-stroke-width': 1.8 } },
-      label('spot-name', 'poi', { 'text-field': NAME, 'text-size': 13, 'text-anchor': 'top', 'text-offset': [0, 0.6], 'symbol-sort-key': ['coalesce', ['get', 'rank'], 99] }, {}, { minzoom: 15.5, filter: ['all', inClass(...LANDMARKS), ['has', 'name'], ['<=', ['coalesce', ['get', 'rank'], 99], 18]] }),
-      label('park-name', 'park', { 'text-field': NAME, 'text-size': 13.5 }, { 'text-color': c.green }, { minzoom: 13, filter: ['has', 'name'] }),
+      label('spot', 'poi', {
+        'icon-image': spotImage, 'icon-size': 0.82, 'icon-padding': 8, 'text-field': NAME, 'text-size': 13, 'text-anchor': 'top', 'text-offset': [0, 0.95], 'text-optional': true, 'text-padding': 6, 'symbol-sort-key': ORDER,
+      }, { 'text-color': spotColor(night) }, { minzoom: 14.6, filter: ['all', SPOTS, ['!', FAMOUS]] }),
+      label('famous', 'poi', {
+        'icon-image': spotImage, 'icon-size': 1.08, 'icon-padding': 8, 'text-field': NAME, 'text-font': ['Noto Sans Bold'], 'text-size': 14.5, 'text-anchor': 'top', 'text-offset': [0, 1.05], 'text-optional': true, 'text-padding': 6, 'symbol-sort-key': ORDER,
+      }, { 'text-color': spotColor(night) }, { minzoom: 13, filter: ['all', SPOTS, FAMOUS] }),
+      label('park-name', 'park', { 'text-field': NAME, 'text-size': 13.5 }, { 'text-color': c.green }, { minzoom: 11, filter: ['all', ['has', 'name'], inClass('national_park', 'nature_reserve', 'regional_park')] }),
       label('district', 'place', { 'text-field': NAME, 'text-size': 14, 'text-letter-spacing': 0.06 }, { 'text-color': c.soft }, { maxzoom: 15.5, filter: inClass('suburb', 'quarter', 'neighbourhood', 'hamlet') }),
       label('city', 'place', { 'text-field': NAME, 'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 6, 13, 13, 19] }, {}, { maxzoom: 15, filter: inClass('city', 'town', 'village') }),
       { id: 'goal', type: 'symbol', source: 'goal', layout: { 'icon-image': 'goal', 'icon-anchor': 'bottom', 'icon-size': 0.62, 'icon-allow-overlap': true, 'icon-ignore-placement': true } },
+      // Image vide : elle réserve la place autour de la prochaine manœuvre, aucun nom ne vient dessus.
+      { id: 'turn-room', type: 'symbol', source: 'turn', filter: ['==', ['geometry-type'], 'Point'], layout: { 'icon-image': 'room', 'icon-allow-overlap': true } },
     ],
   };
 }
@@ -176,6 +187,8 @@ export function mapImages(map, night) {
   add('shield-yellow', shield('#ffd21f', '#1b1f27'), stretch);
   add('shield-green', shield('#0f8a4b', '#ffffff'), stretch);
   add('shield-blue', shield('#1f5fd0', '#ffffff'), stretch);
+  spotImages(draw, add, night);
+  add('room', draw(110, 84, () => {}));
   add('oneway', draw(26, 14, (c) => {
     c.strokeStyle = night ? NIGHT.arrow : DAY.arrow;
     c.lineWidth = 2.6;

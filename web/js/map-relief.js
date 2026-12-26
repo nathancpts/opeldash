@@ -1,6 +1,6 @@
 // Carte de l'appli : elle suit la voiture et tourne dans le sens de la route. En 3D inclinée, ou en 2D vue de dessus.
 import { clamp, delta, lerp, normalize } from './geo.js';
-import { mapImages, mapStyle } from './map-style.js';
+import { mapImages, mapStyle, roadColors } from './map-style.js';
 
 const PITCH = 62;
 /** Partie du tracé redessinée souvent, juste devant la voiture. */
@@ -82,6 +82,7 @@ export class ReliefMap {
       mapImages(map, this.#night);
       this.#ready = true;
       this.#shape();
+      this.#calm();
       this.#split = this.#trimmed = -1e9;
       this.#turnAt = null;
       this.#paintRoute(true);
@@ -240,7 +241,14 @@ export class ReliefMap {
     this.#route = r;
     this.#split = this.#trimmed = -1e9;
     this.#turnAt = null;
-    if (this.#ready) this.#paintRoute(true);
+    if (!this.#ready) return;
+    this.#calm();
+    this.#paintRoute(true);
+  }
+
+  /** Les routes se font plus discrètes pendant un guidage. */
+  #calm() {
+    for (const [id, color] of roadColors(this.#night, !!this.#route)) this.map.setPaintProperty(id, 'line-color', color);
   }
 
   /** Prochaine manœuvre, dessinée en blanc sur la route. */
@@ -252,10 +260,11 @@ export class ReliefMap {
       this.map.getSource('turn')?.setData(collection());
       return;
     }
-    const to = Math.min(line.length, s.at + (s.kind === 'roundabout' ? 46 : 32)), end = line.position(to);
+    const to = Math.min(line.length, s.at + (s.kind === 'roundabout' ? 46 : 32)), end = line.position(to), turn = line.position(s.at);
     this.map.getSource('turn')?.setData(collection(
       lineString(line.slice(Math.max(0, s.at - 34), to)),
       { type: 'Feature', properties: { bearing: line.position(to - 3).bearing }, geometry: { type: 'Point', coordinates: [end.lon, end.lat] } },
+      { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [turn.lon, turn.lat] } },
     ));
   }
 

@@ -16,7 +16,7 @@ import { bestVoice } from '../web/js/voice.js';
 import { base64url, pickDevice, readPlayer, readPlaylists, readRecent, readSearch } from '../web/js/spotify.js';
 import { lineAt, parseLyrics, simplified } from '../web/js/lyrics.js';
 import { reliefZoom } from '../web/js/map-relief.js';
-import { mapStyle } from '../web/js/map-style.js';
+import { mapStyle, roadColors } from '../web/js/map-style.js';
 import { share } from '../web/js/draw.js';
 import { SimulatedDrive, demoRoute, speedPlan } from '../web/js/demo.js';
 import { isOver } from '../web/js/model.js';
@@ -354,6 +354,9 @@ test('carte : zoom et style valides', () => {
     assert.equal(new Set(ids).size, ids.length);
     for (const l of s.layers) if (l.source) assert.ok(s.sources[l.source], l.id);
     assert.ok(ids.indexOf('near-line') < ids.indexOf('buildings'));
+    // En 2D, les immeubles passent sous les routes et sous le tracé.
+    assert.ok(ids.indexOf('footprints') < ids.indexOf('road-minor'));
+    for (const [id, color] of roadColors(night, true)) assert.ok(ids.includes(id) && /^#[0-9a-f]{6}$/.test(color), id);
   }
 });
 

@@ -19,6 +19,7 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 ### Ce qu'elle fait
 - Vitesse GPS lissée (rien à l'arrêt), limitation de la route, alerte rouge au-delà de la limite.
 - Carte qui suit la voiture et tourne avec la route, en 3D (immeubles à leur vraie hauteur) ou en 2D. Claire le jour, sombre la nuit.
+- Monuments, musées, parcs, gares, hôpitaux et stations-service, chacun avec son pictogramme : les plus connus d'abord.
 - Guidage au choix : dans Opel Dash (tracé et voix, sans les bouchons) ou dans l'appli Waze (avec les bouchons).
 - Spotify (Premium) avec paroles synchronisées, prix des carburants, pluie des trois prochaines heures, trajet, altitude, roulis.
 - Fenêtre étroite à côté de Waze : la carte disparaît, le reste se range en colonne.
