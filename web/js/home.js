@@ -116,7 +116,15 @@ export class Home {
         model.settings.view = model.settings.view === '3d' ? '2d' : '3d';
         model.emit('recenter');
       },
-      alert: () => (model.alerts.current?.dodge ? model.dodge(model.alerts.current.hazard) : model.alerts.dismiss()),
+      alert: () => {
+        const a = model.alerts.current;
+        if (a?.dodge) {
+          model.dodge(a.hazard);
+          return;
+        }
+        model.alerts.dismiss();
+        a?.run?.();
+      },
       hazards: () => model.emit('sheet', 'hazards'),
       tilt: () => {
         model.tilt.ask();
@@ -437,7 +445,7 @@ export class Home {
     a.dodge = !!a.hazard && ['jam', 'accident', 'closed', 'fire', 'flood'].includes(a.kind) && this.model.nav.phase === 'guiding' && !this.model.demo;
     html(alert, [a.key, a.pressing, a.dodge].join(), () => {
       alert.style.setProperty('--hue', k.hue);
-      return `<span class="badge">${icon(k.icon, '3.9rem', 2.3)}</span><span><b class="title"></b><span class="detail cut"></span></span>${a.dodge ? '<span class="act" style="display:grid;place-items:center">Éviter</span>' : ''}`;
+      return `<span class="badge">${icon(k.icon, '3.9rem', 2.3)}</span><span><b class="title"></b><span class="detail cut"></span></span>${a.dodge || a.act ? `<span class="act" style="display:grid;place-items:center">${a.dodge ? 'Éviter' : a.act}</span>` : ''}`;
     });
     alert.classList.toggle('pressing', a.pressing);
     text(alert.querySelector('.title'), a.distance ? (a.distance === 'Maintenant' ? a.title : `${a.title} à ${a.distance}`) : a.title);
@@ -482,7 +490,7 @@ export class Home {
       computing: () => `<div class="mark">${icon('loader-circle', '6rem', 2.2).replace('class="', 'class="spin ')}</div><div class="words"><b class="far say wide">Calcul…</b><p class="road"></p></div>${close}`,
       arrived: () => `<div class="mark good">${turnIcon({ kind: 'arrive' }, '7rem')}</div><div class="words"><b class="far say wide">Arrivé</b><p class="road"></p></div>${close}${recap ? `<div class="recap ${recap.euros ? 'four' : ''}">${[
         [split(written(recap.meters)), 'parcourus'], [split(duration(recap.seconds)), 'de route'], [`${recap.average}<small>km/h</small>`, 'de moyenne'], ...(recap.euros ? [[split(money(recap.euros)), this.model.garage.electric ? 'de recharge' : 'de carburant']] : []),
-      ].map(([value, label]) => `<div><b class="wide">${value}</b><span>${label}</span></div>`).join('')}</div>` : ''}${after ? `<button class="main-button go-blue onward" data-do="onward">${icon('navigation', '2.4rem', 2.4)}<span class="cut">Reprendre vers ${safe(this.model.nameOf(after))}</span></button>` : ''}`,
+      ].map(([value, label]) => `<div><b class="wide">${value}</b><span>${label}</span></div>`).join('')}</div>` : ''}${after ? `<button class="main-button go-blue onward" data-do="onward">${icon('navigation', '2.4rem', 2.4)}<span class="cut">${nav.destination?.refill ? (this.model.garage.electric ? 'Rechargé, vers ' : 'Plein fait, vers ') : 'Reprendre vers '}${safe(this.model.nameOf(after))}</span></button>` : ''}`,
       failed: () => `<div class="mark bad">${icon('triangle-alert', '6rem', 2.1)}</div><div class="words"><p class="road" style="margin:0;-webkit-line-clamp:4;font-size:1.9rem"></p></div>`
         + `<div style="display:grid;gap:.8rem"><button class="close" data-do="retry" aria-label="Réessayer">${icon('refresh-cw', '2.3rem', 2.6)}</button>${close}</div>`,
     }[nav.phase];

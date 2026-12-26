@@ -9,6 +9,12 @@ import { FUELS, byPrice } from './services.js';
 
 const unit = (v, digits = 3) => decimal(v, digits) + ' €';
 
+/** Arrêt conseillé sur le trajet : son prix, où il est, ce qu'il ajoute au voyage. `far` : dans combien de mètres. */
+export function stopLine(s, electric, far, attrs = '', edit = '') {
+  const more = [s.detour.seconds > 100 ? `détour ${duration(s.detour.seconds)}` : 'sur ta route', electric ? `${duration(s.minutes * 60)} jusqu’à ${Math.round(s.to * 100)} %, ${money(s.euros)}` : `plein ${money(s.euros)}`].join(' · ');
+  return `<div class="line pump" role="button" ${attrs}><span class="cost">${electric && !s.sure ? '<i>≈</i>' : ''}${unit(s.price, electric ? 2 : 3)}</span><div class="txt"><b class="cut">${safe(electric ? s.name : s.brand || s.address)}</b><span class="cut">${safe([s.city, more].filter(Boolean).join(' · '))}</span></div><span class="far">${far}</span>${edit}</div>`;
+}
+
 function age(time) {
   if (!time) return '';
   const h = Math.floor((Date.now() - time) / 3600000);
@@ -16,10 +22,12 @@ function age(time) {
 }
 
 /** Curseur : le nombre change sous le doigt, le réglage est pris quand le doigt se lève. */
+const pad = (n) => String(n).padStart(2, '0');
 export const FORMATS = {
+  time: (v) => `${pad(Math.floor(v / 60))}:${pad(v % 60)}`, charge: (v) => `${v} %`,
   thirst: (v) => `${decimal(v, 1)} L`, tank: (v) => `${v} L`, battery: (v) => `${v} kWh`, draw: (v) => `${decimal(v, 1)} kWh`, power: (v) => `${v} kW`, level: (v) => `${v} %`,
 };
-const slide = (key, value, [min, max, step], title, detail = '') => `<div class="set tall slider"><div><span style="flex:1">${title}${detail ? `<small>${detail}</small>` : ''}</span><b class="read wide" data-read="${key}">${FORMATS[key](value)}</b></div>
+export const slide = (key, value, [min, max, step], title, detail = '') => `<div class="set tall slider"><div><span style="flex:1">${title}${detail ? `<small>${detail}</small>` : ''}</span><b class="read wide" data-read="${key}">${FORMATS[key](value)}</b></div>
   <input type="range" data-range="${key}" min="${min}" max="${max}" step="${step}" value="${value}" style="--p:${(((value - min) / (max - min)) * 100).toFixed(1)}%" aria-label="${title}"></div>`;
 
 /** Stations ou bornes, dans l'ordre où on les propose : la moins chère d'abord. */
@@ -34,7 +42,7 @@ export function pins(model, all, picked) {
   return list.map((s, i) => ({ id: s.id, lat: s.lat, lon: s.lon, label: unit(s.price, garage.electric ? 2 : 3).replace(' €', ''), look: s.id === picked ? 'on' : i === 0 ? 'best' : garage.electric && oversized(s, settings) ? 'dim' : 'plain', rank: s.id === picked ? -1 : i }));
 }
 
-const place = (s, electric) => (electric ? { name: s.name, detail: [s.address, s.city].filter(Boolean).join(', '), lat: s.lat, lon: s.lon } : { name: `Station, ${s.city}`, detail: s.address, lat: s.lat, lon: s.lon });
+const place = (s, electric) => (electric ? { name: s.name, detail: [s.address, s.city].filter(Boolean).join(', '), lat: s.lat, lon: s.lon } : { name: s.brand || `Station, ${s.city}`, detail: s.brand ? [s.address, s.city].filter(Boolean).join(', ') : s.address, lat: s.lat, lon: s.lon });
 /** La station choisie, comme destination. */
 export const asPlace = (model, id) => {
   const s = [...model.fuel.stations, ...model.charge.stations].find((x) => x.id === id);
@@ -60,11 +68,11 @@ export function energySheet(model, { picked, all }) {
     : `<div class="chips">${Object.entries(FUELS).map(([k, v]) => `<button data-set="fuel:${k}" class="${settings.fuel === k ? 'on' : ''}">${v}</button>`).join('')}</div>`;
   const row = (s) => {
     const on = s.id === picked, big = electric && oversized(s, settings), kw = electric ? useful(s, settings) : 0;
-    const detail = electric ? [`${Math.round(s.kw)} kW`, `${s.points} prise${s.points > 1 ? 's' : ''}`, s.city].filter(Boolean).join(' · ') : [s.city, age(s.updated)].filter(Boolean).join(' · ');
+    const detail = electric ? [`${Math.round(s.kw)} kW`, `${s.points} prise${s.points > 1 ? 's' : ''}`, s.city].filter(Boolean).join(' · ') : [s.brand ? s.address : s.city, age(s.updated)].filter(Boolean).join(' · ');
     const more = electric
       ? [settings.battery ? `De 10 à 80 % : environ ${duration(chargeTime(settings.battery * 0.7, kw) * 60)} et ${money(settings.battery * 0.7 * s.price)}` : '', big ? `Ta voiture n’en prendra que ${Math.round(kw)} kW sur ${Math.round(s.kw)}` : '', s.sure ? '' : 'Prix habituel du réseau, à vérifier sur place', s.address]
       : [half ? `Faire le plein (${Math.round(half)} L) : environ ${money(half * s.price)}` : '', best && s !== best && half ? `${money(half * (s.price - best.price))} de plus qu’à la moins chère` : ''];
-    return `<div class="line pump ${on ? 'on' : ''}" role="button" data-pump="${safe(s.id)}"><span class="cost ${s === best ? 'green' : ''}">${electric && !s.sure ? '<i>≈</i>' : ''}${unit(s.price, electric ? 2 : 3)}</span><div class="txt"><b class="cut">${safe(electric ? s.name : s.address)}</b><span class="cut">${safe(detail)}</span></div><span class="far">${written(s.distance)}</span></div>
+    return `<div class="line pump ${on ? 'on' : ''}" role="button" data-pump="${safe(s.id)}"><span class="cost ${s === best ? 'green' : ''}">${electric && !s.sure ? '<i>≈</i>' : ''}${unit(s.price, electric ? 2 : 3)}</span><div class="txt"><b class="cut">${safe(electric ? s.name : s.brand || s.address)}</b><span class="cut">${safe(detail)}</span></div><span class="far">${written(s.distance)}</span></div>
       ${on ? `<div class="picked">${more.filter(Boolean).map((t) => `<p>${safe(t)}</p>`).join('')}<button class="main-button go-blue" data-leave="${safe(s.id)}">${icon(model.nav.phase === 'guiding' ? 'map-pin-plus' : 'navigation', '2.4rem', 2.4)}${model.nav.phase === 'guiding' ? 'Ajouter l’arrêt' : 'Y aller'}</button></div>` : ''}`;
   };
   const none = source.loading ? (electric ? 'Recherche des bornes…' : 'Recherche des stations…') : source.failed ? 'Pas de réponse pour l’instant, nouvel essai dans une minute' : electric ? 'Aucune borne adaptée à moins de 30 km' : 'Aucune station à moins de 20 km';

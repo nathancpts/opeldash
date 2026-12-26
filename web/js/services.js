@@ -1,5 +1,6 @@
 // Données de la route, toutes gratuites et sans compte : limitations, météo, prix des carburants.
 import { Emitter, Queue, query, request } from './base.js';
+import { nameStations } from './brands.js';
 import { delta, distance } from './geo.js';
 
 /** Serveur public Valhalla de l'association FOSSGIS (données OpenStreetMap) : une demande par seconde au plus. */
@@ -181,6 +182,20 @@ export function readStations(j, kind, from, now = Date.now()) {
 
 export const byPrice = (a, b) => a.price - b.price || a.distance - b.distance;
 
+const STATIONS = 'https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/records?';
+const around = (p) => `geom'POINT(${p.lon.toFixed(5)} ${p.lat.toFixed(5)})'`;
+
+/** Stations autour d'un point, la plus proche d'abord ; ou le long d'une route quand il y en a plusieurs, la moins chère d'abord. */
+export async function askStations(points, kind, km, from = points[0]) {
+  const one = points.length === 1;
+  return readStations(await request(STATIONS + query({
+    select: `id,adresse,ville,geom,${kind}_prix,${kind}_maj`,
+    where: `(${points.map((p) => `within_distance(geom, ${around(p)}, ${km}km)`).join(' or ')}) and ${kind}_prix is not null`,
+    order_by: one ? `distance(geom, ${around(from)})` : `${kind}_prix`,
+    limit: one ? 20 : 100,
+  })), kind, from);
+}
+
 /** Prix des carburants en direct : données officielles de l'État (data.economie.gouv.fr), autour de la voiture. */
 export class FuelService extends Emitter {
   stations = [];
@@ -190,6 +205,14 @@ export class FuelService extends Emitter {
   #turn = 0;
 
   get cheapest() { return [...this.stations].sort(byPrice)[0] ?? null; }
+
+  /** Enseigne de chaque station, quand la liste est à l'écran. */
+  async named() {
+    const { stations } = this;
+    if (stations.every((s) => s.brand !== undefined)) return;
+    for (const s of stations) s.brand ??= null;
+    if (await nameStations(stations).catch(() => false) && stations === this.stations) this.emit('change');
+  }
 
   async update(c, kind) {
     const l = this.#last, t = Date.now();
@@ -206,26 +229,13 @@ export class FuelService extends Emitter {
     let found = null;
     try {
       // Rayon élargi à la campagne : 6 km, puis 20 km s'il y a peu de stations.
-      found = await this.#ask(c, kind, 6);
-      if (found.length < 4) found = await this.#ask(c, kind, 20);
+      found = await askStations([c], kind, 6);
+      if (found.length < 4) found = await askStations([c], kind, 20);
     } catch { /* nouvel essai dans une minute */ }
     if (turn !== this.#turn) return;
     this.loading = false;
     this.failed = found === null;
     if (found) this.stations = found;
     this.emit('change');
-  }
-
-  async #ask(c, kind, km) {
-    const point = `geom'POINT(${c.lon.toFixed(5)} ${c.lat.toFixed(5)})'`;
-    return readStations(await request(
-      'https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/records?'
-      + query({
-        select: `id,adresse,ville,geom,${kind}_prix,${kind}_maj`,
-        where: `within_distance(geom, ${point}, ${km}km) and ${kind}_prix is not null`,
-        order_by: `distance(geom, ${point})`,
-        limit: 20,
-      }),
-    ), kind, c);
   }
 }

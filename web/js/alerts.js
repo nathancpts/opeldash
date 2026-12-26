@@ -20,6 +20,9 @@ export const KINDS = {
   rain: { title: 'Forte pluie', icon: 'cloud-rain', hue: '#2a6cff', family: 'weather', rank: 13 },
   storm: { title: 'Orage', icon: 'cloud-lightning', hue: '#7438f0', family: 'weather', rank: 14 },
   snow: { title: 'Neige', icon: 'cloud-snow', hue: '#2f9bff', family: 'weather', rank: 15 },
+  fuel: { title: 'Plein à prévoir', icon: 'fuel', hue: '#16a457', family: 'stops', rank: 17 },
+  charge: { title: 'Recharge à prévoir', icon: 'zap', hue: '#0a9e93', family: 'stops', rank: 18 },
+  leave: { title: 'Départ prévu', icon: 'calendar-clock', hue: '#7438f0', family: 'stops', rank: 19 },
   pause: { title: 'Fais une pause', icon: 'coffee', hue: '#8a5a3b', family: 'pause', rank: 20 },
 };
 
@@ -83,9 +86,9 @@ export class Alerts extends Emitter {
     this.#hide();
   }
 
-  /** Alerte ponctuelle décidée ailleurs, par exemple « Itinéraire modifié ». */
-  show(kind, title, detail, { seconds = 8, say = null, parts = null, key = title } = {}) {
-    this.#put({ key, kind, title, detail, distance: null, pressing: false, hazard: null }, seconds, say, parts);
+  /** Alerte ponctuelle décidée ailleurs, par exemple « Itinéraire modifié ». `act` : texte du bouton, `run` : ce qu'il fait. */
+  show(kind, title, detail, { seconds = 8, say = null, parts = null, key = title, act = null, run = null } = {}) {
+    this.#put({ key, kind, title, detail, distance: null, pressing: false, hazard: null, act, run }, seconds, say, parts);
     this.#hold = Date.now() + Math.min(5000, seconds * 1000);
   }
 

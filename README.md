@@ -36,6 +36,10 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
   l'énergie et le niveau. Il annonce ensuite ce que coûte chaque trajet, et suit le niveau en roulant. À corriger dans Réglages › Trajet.
 - Énergie : prix du jour des stations pour ton carburant, ou bornes adaptées à la puissance que ta voiture accepte, la moins chère d'abord,
   dans la liste et sur la carte. Le prix d'une borne qui ne le déclare pas est celui, habituel, de son réseau (« ≈ »).
+- Longs trajets : si ce qu'il reste dans la voiture ne suffit pas, Opel Dash propose où faire le plein ou recharger (prix, vrai détour calculé
+  sur la route, niveau en arrivant), avec trois choix. En électrique, jamais plus de 80 % par recharge.
+- Préparer un voyage : étapes et rendez-vous, partir ou arriver à telle heure, durée avec les bouchons de cette heure-là, meilleure heure de
+  départ, pleins ou recharges, prix, météo sur la route, fermetures prévues, vacances scolaires et jours fériés. Un bouton lance tout le trajet.
 - L'écran ne se met jamais en veille tant que l'appli est ouverte (Réglages › Affichage pour changer).
 - Verre liquide : les blocs déforment la carte comme de vraies lentilles (dessinés par la carte graphique, `web/js/liquid.js`).
 - Fenêtre étroite à côté de Waze : la carte disparaît, le reste se range en colonne.
@@ -54,7 +58,9 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 ### Limites connues
 - En arrière-plan (Waze en plein écran, par exemple), l'iPad met l'appli en pause : pas de vitesse ni de trajet compté.
 - Sans clé TomTom, le guidage intégré ne connaît pas les bouchons (Valhalla, données OpenStreetMap).
-- L'offre gratuite de TomTom compte 2 500 demandes d'incidents par mois : l'appli en fait une toutes les 2 minutes en route, et s'arrête à 2 400.
+- L'offre gratuite de TomTom compte 2 500 demandes d'incidents et 20 000 calculs d'itinéraire par mois : l'appli demande les incidents toutes les
+  2 minutes en route, et s'arrête à 2 400. La préparation de voyage a son propre compteur.
+- Calendrier scolaire : 2026-2027 et 2027-2028, dans `web/js/voyage.js`. À compléter pour les années suivantes.
 - Capteurs de mouvement : l'iPad peut redemander l'accord à chaque ouverture de l'appli.
 
 ### Travailler dessus

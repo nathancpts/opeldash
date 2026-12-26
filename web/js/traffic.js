@@ -1,12 +1,14 @@
 // Info trafic en direct : accidents, incendies, routes barrées, travaux, bouchons. Source : TomTom, avec une clé gratuite
 // que chaque conducteur colle dans les réglages. Elle reste sur l'iPad et n'est envoyée qu'à TomTom.
-import { Emitter, HttpError, query, store } from './base.js';
+import { Emitter, HttpError, query, request, store } from './base.js';
 import { EARTH, clamp, delta, distance, normalize } from './geo.js';
 
 const HOST = 'https://api.tomtom.com/maps/orbis/traffic/';
 const ATTRIBUTES = 'incidents(type,geometry(type,coordinates),properties(id,iconCategory,magnitudeOfDelay,events(description,code,iconCategory),from,to,lengthInMeters,delayInSeconds,roadNumbers))';
-/** Offre gratuite : 2 500 demandes d'incidents par mois. On garde une marge. */
-const MONTHLY = 2400;
+/** Offre gratuite, par mois : 2 500 demandes d'incidents et 20 000 calculs d'itinéraire. On garde une marge. */
+const MONTHLY = 2400, ROUTES = 18000;
+/** Au-delà, la préparation des voyages laisse le reste du mois aux alertes en direct. */
+const SPARE = 1600;
 
 const CATEGORY = {
   accident: 'accident', jam: 'jam', roadClosed: 'closed', laneClosed: 'lane', roadWorks: 'works', brokenDownVehicle: 'broken',
@@ -48,6 +50,8 @@ export function readIncidents(json) {
       from: placeName(p.from),
       to: placeName(p.to),
       length: p.lengthInMeters ?? 0,
+      starts: Date.parse(p.startTime) || null,
+      ends: Date.parse(p.endTime) || null,
       delay: Math.max(0, p.delayInSeconds ?? 0),
       points,
     });
@@ -180,6 +184,38 @@ export function areaFor(here, line = null, along = 0) {
   return [box.w, box.s, box.e, box.n].map((v) => v.toFixed(5)).join(',');
 }
 
+/** Cadres qui couvrent tout un tracé, `most` au plus. */
+export function areasAlong(line, most = 8) {
+  const out = [], size = (b) => (b.n - b.s) * 111 * (b.e - b.w) * 111 * Math.cos((((b.n + b.s) / 2) * Math.PI) / 180);
+  let box = null;
+  for (let d = 0; d < line.length + 1000; d += 1000) {
+    const p = line.position(Math.min(d, line.length)), b = { s: p.lat - 0.01, n: p.lat + 0.01, w: p.lon - 0.015, e: p.lon + 0.015 };
+    const wide = box && { s: Math.min(box.s, b.s), n: Math.max(box.n, b.n), w: Math.min(box.w, b.w), e: Math.max(box.e, b.e) };
+    if (wide && size(wide) > 9000) {
+      out.push(box);
+      box = b;
+    } else box = wide ?? b;
+  }
+  out.push(box);
+  return out.slice(0, most).map((b) => [b.w, b.s, b.e, b.n].map((v) => v.toFixed(5)).join(','));
+}
+
+/** Parmi les perturbations du tracé, celles qui seront encore là, ou déjà là, quand on y passera. Un bouchon de maintenant ne dit rien de demain. */
+export function dueAt(hazards, timeAt, now = Date.now()) {
+  const out = [];
+  for (const h of hazards) {
+    const time = timeAt(h.start), lasting = ['closed', 'lane', 'works', 'flood'].includes(h.kind);
+    if (!lasting && time - now > 5400000) continue;
+    if ((h.starts && h.starts > time + 900000) || (h.ends && h.ends < time - 300000)) continue;
+    if (h.kind === 'works' && h.delay < 60 && h.length < 800) continue;
+    if (h.kind === 'jam' && h.level < 2) continue;
+    if (out.some((o) => o.kind === h.kind && o.road === h.road && Math.abs(o.start - h.start) < 4000)) continue;
+    out.push({ ...h, time });
+  }
+  const weight = { closed: 0, flood: 1, fire: 1, accident: 2, lane: 3, jam: 4, works: 5 };
+  return out.sort((a, b) => (weight[a.kind] ?? 3) - (weight[b.kind] ?? 3) || a.start - b.start).slice(0, 5).sort((a, b) => a.start - b.start);
+}
+
 export class TrafficService extends Emitter {
   /** off (pas de clé), waiting, ready, refused, quota, offline. */
   state = 'off';
@@ -259,19 +295,53 @@ export class TrafficService extends Emitter {
     this.#busy = false;
   }
 
-  async #ask(key, bbox, attributes = ATTRIBUTES) {
-    const month = new Date().toISOString().slice(0, 7), use = store.get('tomtom.use', {});
-    const count = use.month === month ? use.count : 0;
-    if (count >= MONTHLY) throw new Error('quota');
-    store.set('tomtom.use', { month, count: count + 1 });
+  /** Demandes déjà faites ce mois-ci, pour un compteur donné. `add` : une de plus. */
+  #used(name, add = false) {
+    const month = new Date().toISOString().slice(0, 7), use = store.get(name, {}), count = use.month === month ? use.count : 0;
+    if (add) store.set(name, { month, count: count + 1 });
+    return count;
+  }
+
+  /**
+   * Durée d'un trajet à une heure donnée, avec les bouchons habituels de cette heure et ceux du moment : { seconds, free, meters }.
+   * null sans clé. `points` : départ, étapes, arrivée.
+   */
+  async travel(points, { depart = null, avoid = {} } = {}) {
+    if (!this.live || this.#used('tomtom.routes') >= ROUTES) return null;
+    this.#used('tomtom.routes', true);
+    const skip = Object.entries({ tolls: 'tollRoads', highways: 'motorways', ferries: 'ferries' }).filter(([k]) => avoid[k]).map(([, v]) => '&avoid=' + v).join('');
+    const r = await request(`https://api.tomtom.com/routing/1/calculateRoute/${points.map((p) => `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`).join(':')}/json?${query({
+      key: this.#key, traffic: true, departAt: depart && depart > Date.now() + 60000 ? new Date(depart).toISOString().slice(0, 19) + 'Z' : 'now',
+      computeTravelTimeFor: 'all', routeType: 'fastest', travelMode: 'car', routeRepresentation: 'summaryOnly',
+    })}${skip}`, { timeout: 12000 });
+    const s = r?.routes?.[0]?.summary;
+    return s?.travelTimeInSeconds > 0 ? { seconds: s.travelTimeInSeconds, free: s.noTrafficTravelTimeInSeconds ?? s.travelTimeInSeconds, meters: s.lengthInMeters } : null;
+  }
+
+  /** Fermetures et chantiers le long d'un tracé, à l'heure où l'on y passera. `timeAt(mètres)` : heure de passage. null sans clé. */
+  async planned(line, timeAt) {
+    if (!this.live || this.#used('tomtom.use') > SPARE) return null;
+    const found = new Map(), wide = ATTRIBUTES.replace('roadNumbers', 'roadNumbers,startTime,endTime');
+    let answered = false;
+    for (const box of areasAlong(line)) {
+      const json = await this.#ask(this.#key, box, wide, 'present,future').catch(() => this.#ask(this.#key, box)).catch(() => null);
+      answered ||= !!json;
+      for (const i of readIncidents(json)) found.set(i.id, i);
+    }
+    return answered ? dueAt(placeOnRoute([...found.values()], line), timeAt) : null;
+  }
+
+  async #ask(key, bbox, attributes = ATTRIBUTES, timeValidity = 'present') {
+    if (this.#used('tomtom.use') >= MONTHLY) throw new Error('quota');
+    this.#used('tomtom.use', true);
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 15000);
     try {
-      const r = await fetch(`${HOST}incidents/details?${query({ apiVersion: 2, bbox, timeValidity: 'present' })}`, {
+      const r = await fetch(`${HOST}incidents/details?${query({ apiVersion: 2, bbox, timeValidity })}`, {
         signal: stop.signal,
         headers: { 'TomTom-Api-Key': key, Attributes: attributes, 'Accept-Language': 'fr-FR' },
       });
       // Un champ renommé chez TomTom ne doit pas tout couper : on redemande alors la réponse entière.
-      if (r.status === 400 && attributes === ATTRIBUTES) return await this.#ask(key, bbox, 'incidents');
+      if (r.status === 400 && attributes !== 'incidents') return await this.#ask(key, bbox, 'incidents', timeValidity);
       if (!r.ok) throw new HttpError(r.status);
       return r.status === 204 ? { incidents: [] } : await r.json();
     } finally {

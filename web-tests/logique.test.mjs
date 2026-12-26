@@ -7,7 +7,7 @@ import { clock, decimal, duration, price, spoken, store, written, Queue } from '
 import { LocationService } from '../web/js/location.js';
 import { SpeedFilter } from '../web/js/speed.js';
 import { Alerts, KINDS, detailOf, skyAlert, titleOf } from '../web/js/alerts.js';
-import { RouteGrid, TrafficService, aheadOnRoad, areaFor, delayAhead, placeOnRoute, readIncidents, roadRef } from '../web/js/traffic.js';
+import { RouteGrid, TrafficService, aheadOnRoad, areaFor, areasAlong, delayAhead, dueAt, placeOnRoute, readIncidents, roadRef } from '../web/js/traffic.js';
 import { FAMOUS, SPOTS } from '../web/js/map-spots.js';
 import { outline } from '../web/js/icons.js';
 import { CarMotion } from '../web/js/motion.js';
@@ -30,6 +30,9 @@ import { share } from '../web/js/draw.js';
 import { SimulatedDrive, demoRoute, speedPlan } from '../web/js/demo.js';
 import { isOver } from '../web/js/model.js';
 import { Garage, money, pace, readCars } from '../web/js/garage.js';
+import { atTime, dayKey, dayNews, holiday, readSky, skyRisk } from '../web/js/voyage.js';
+import { nameStations, readBrands } from '../web/js/brands.js';
+import { findStops, planStops, rate, readDetours, stopPlace, windowFor } from '../web/js/stops.js';
 import { chargeTime, choose, fits, oversized, readChargers, readTariff, useful } from '../web/js/charge.js';
 
 const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, `${m ?? ''} ${a} au lieu de ${b} (± ${e})`);
@@ -824,4 +827,121 @@ test('bornes : adaptées à ta voiture, la moins chère d’abord', () => {
   // Rien d'adapté : mieux vaut une borne trop puissante que pas de borne.
   assert.ok(choose(list, { power: 30, plug: 'ccs' }).length >= 3);
   near(chargeTime(35, 100), 34, 1);
+});
+
+// Route droite vers l'est, longue de `km` kilomètres.
+const straight = (km) => new RouteLine(Array.from({ length: km + 1 }, (_, i) => offset({ lat: 47, lon: 1 }, i * 1000, 90)));
+const eastward = (km, aside = 0) => { const p = offset({ lat: 47, lon: 1 }, km * 1000, 90); return aside ? offset(p, Math.abs(aside), aside > 0 ? 180 : 0) : p; };
+
+test('arrêts : seulement quand il le faut, et jamais trop tard', () => {
+  const fuel = { along: 0, end: 300000, full: 45, per: 6 / 100000, electric: false };
+  assert.equal(windowFor({ ...fuel, left: 45 }), null, 'plein : rien à faire');
+  const w = windowFor({ ...fuel, end: 700000, left: 22.5 });
+  near(w.to, ((22.5 - 5.4) / 6) * 100000, 1, 'on garde toujours une réserve');
+  assert.ok(w.from > w.to * 0.45 && !w.hurry);
+  const low = windowFor({ ...fuel, left: 5.6 });
+  assert.ok(low.hurry && low.from === 0 && low.to <= 25000, 'presque vide : tout de suite');
+});
+
+test('arrêts : le moins cher sans grand détour, et jamais une aire de l’autre côté de l’autoroute', async () => {
+  const line = straight(600), need = { line, along: 0, end: line.length, left: 22, full: 45, per: 6 / 100000, electric: false, car: { power: 100, plug: 'ccs' }, kind: 'e10', motorway: () => true };
+  const at = (id, km, aside, price) => ({ id, ...eastward(km, aside), price, city: 'Ville', address: id });
+  const all = [at('cher', 200, 60, 1.95), at('bon', 210, 900, 1.62), at('loin', 220, 3300, 1.6), at('face', 215, -60, 1.5), at('tot', 40, 50, 1.4), at('tard', 420, 50, 1.4), at('hors', 205, 6000, 1.2)];
+  let asked = null;
+  const list = await findStops(need, { stations: async (points, kind, km) => { asked = [points.length, kind, km]; return all; }, real: async () => null });
+  assert.equal(asked[1], 'e10');
+  assert.deepEqual(list.map((s) => s.id), ['bon', 'cher', 'loin'], 'le meilleur, puis celui qui est sur la route');
+  assert.ok(list[0].level > 0.1 && list[0].level < 0.4 && list[0].to === 1);
+  near(list[0].euros, list[0].add * 1.62, 0.01);
+  // Le vrai détour change le classement.
+  const again = await findStops(need, { stations: async () => all, real: async (l, s) => s.map((x) => (x.id === 'bon' ? { seconds: 1200, meters: 18000, sure: true } : { seconds: 40, meters: 100, sure: true })) });
+  assert.notEqual(again[0].id, 'bon');
+  assert.equal(await findStops({ ...need, left: 45 }, {}), null);
+  assert.deepEqual(await findStops(need, { stations: async () => [], real: async () => null }), []);
+});
+
+test('arrêts : une électrique enchaîne les recharges, à 80 % au plus, sur des bornes à sa mesure', async () => {
+  const line = straight(700), car = { power: 100, plug: 'ccs', battery: 52 };
+  const need = { line, along: 0, end: line.length, left: 52, full: 52, per: 18 / 100000, electric: true, car };
+  const chargers = async () => Array.from({ length: 70 }, (_, i) => [
+    { id: 'r' + i, name: 'Ionity', kw: 350, price: 0.69, points: 6, ccs: true, ...eastward(i * 10 + 5, 60) }, { id: 'l' + i, name: 'Lidl', kw: 120, price: 0.39, points: 2, ccs: true, ...eastward(i * 10 + 8, 700) }, { id: 'c' + i, name: 'CHAdeMO', kw: 50, price: 0.1, points: 2, ccs: false, ...eastward(i * 10 + 6, 100) },
+  ]).flat();
+  const { stops, gap, level } = await planStops(need, { find: (n) => findStops(n, { chargers, real: async () => null }) });
+  assert.equal(gap, false);
+  assert.ok(stops.length >= 2 && stops.length <= 4, stops.length + ' arrêts');
+  assert.ok(stops.every((s) => s.name === 'Lidl' && s.to <= 0.8 && s.level > 0.05 && s.minutes >= 5 && s.minutes < 60));
+  assert.ok(stops.every((s, i) => !i || s.along > stops[i - 1].along + 80000), 'des arrêts espacés');
+  assert.ok(level >= 0.1, 'il reste une marge à l’arrivée');
+  const none = await planStops(need, { find: (n) => findStops(n, { chargers: async () => [], real: async () => null }) });
+  assert.deepEqual([none.stops.length, none.gap], [0, true]);
+  // Le conducteur préfère une autre borne : la suite en tient compte.
+  const other = await planStops(need, { find: (n) => findStops(n, { chargers, real: async () => null }), choose: (n, list) => (n === 0 ? list.find((s) => s.name === 'Ionity') : null) });
+  assert.deepEqual([other.stops[0].name, other.stops[1].name], ['Ionity', 'Lidl']);
+  const p = stopPlace({ ...stops[0], address: '3 Rue Hoche', city: 'Beaune' }, true);
+  assert.deepEqual([p.name, p.detail, p.refill], ['Lidl', '3 Rue Hoche, Beaune', stops[0].to]);
+});
+
+test('arrêts : détour lu dans le tableau des temps', () => {
+  const t = (time, distance) => ({ time, distance }), n = null;
+  // Un arrêt : avant → arrêt 300 s, arrêt → après 280 s, avant → après 500 s.
+  assert.deepEqual(readDetours({ sources_to_targets: [[t(300, 7.2), t(500, 14)], [t(0, 0), t(280, 7.4)]] }, 1), [{ seconds: 80, meters: 600.0000000000005, sure: true }].map((d) => ({ ...d, meters: (7.2 + 7.4 - 14) * 1000 })));
+  assert.deepEqual(readDetours({ sources_to_targets: [[n, t(500, 14)], [t(0, 0), t(280, 7.4)]] }, 1), [null]);
+  assert.equal(readDetours({ sources_to_targets: { durations: [[300, 500], [0, 280]], distances: [[7, 14], [0, 7]] } }, 1)[0].seconds, 80);
+  assert.deepEqual(readDetours(null, 2), [null, null]);
+});
+
+test('voyage : jours fériés, départs et retours de vacances', () => {
+  assert.deepEqual(['2027-01-01', '2027-03-29', '2027-05-06', '2027-05-17', '2027-07-14', '2028-04-17', '2027-01-02'].map(holiday), ['Jour de l’An', 'Lundi de Pâques', 'Ascension', 'Lundi de Pentecôte', 'Fête nationale', 'Lundi de Pâques', null]);
+  const said = (day) => dayNews(day).map((n) => n.title);
+  assert.deepEqual(said('2026-12-19'), ['Départs en vacances de Noël']);
+  assert.deepEqual(said('2027-01-03'), ['Retours de vacances de Noël']);
+  assert.deepEqual(said('2026-12-26'), ['Samedi de vacances de Noël']);
+  assert.deepEqual(said('2027-02-13'), ['Départs en vacances d’hiver, zone A'], 'la zone C est déjà en vacances');
+  assert.deepEqual(said('2027-07-24'), ['Samedi de vacances d’été']);
+  assert.deepEqual(said('2027-05-05'), [], 'le mercredi, veille de l’Ascension, ne déclenche rien');
+  assert.deepEqual(said('2027-05-06'), ['Jour férié : Ascension']);
+  assert.deepEqual(said('2027-11-24'), []);
+  // Le jour du changement d'heure, huit heures reste huit heures.
+  assert.equal(new Date(atTime('2027-03-28', 480)).getHours(), 8);
+  assert.equal(dayKey(atTime('2027-03-28', 1439)), '2027-03-28');
+});
+
+test('voyage : le temps qu’il fera à l’heure où l’on passera', () => {
+  const h = Date.UTC(2026, 11, 27, 6) / 1000, hourly = (o) => ({ hourly: { time: [h, h + 3600, h + 7200], temperature_2m: [3, 4, -1], precipitation: [0, 3, 0], precipitation_probability: [5, 90, 10], weather_code: [2, 63, 71], wind_gusts_10m: [20, 30, 80], is_day: [0, 0, 1], ...o } });
+  const spots = [{ lat: 48, lon: 2, time: h * 1000 + 1200000 }, { lat: 47, lon: 3, time: (h + 7200) * 1000 }, { lat: 46, lon: 4, time: (h + 90000) * 1000 }];
+  const r = readSky([hourly(), hourly(), hourly()], spots);
+  assert.deepEqual([r[0].sky.temperature, r[0].sky.day, r[1].sky.temperature, r[2].sky], [3, false, -1, null]);
+  assert.equal(readSky(hourly(), [spots[0]])[0].sky.code, 2, 'un seul endroit : la réponse n’est pas une liste');
+  assert.equal(skyRisk(r[1].sky).kind, 'snow');
+  assert.equal(skyRisk(r[0].sky), null);
+  assert.equal(skyRisk({ temperature: 12, code: 63, gust: 20, rain: 4 }).title, 'Forte pluie');
+  assert.equal(skyRisk({ temperature: -2, code: 0, gust: 5, rain: 0 }).title, 'Verglas possible');
+});
+
+test('voyage : seulement les fermetures qui seront là quand on passera', () => {
+  const now = Date.UTC(2026, 11, 26, 9), H = 3600000, at = (m) => now + 20 * H + (m / 1000) * 30000, base = { delay: 0, length: 2000, level: 0, road: 'A6', starts: null, ends: null };
+  const list = [
+    { ...base, id: 'nuit', kind: 'closed', start: 20000, starts: now + 12 * H, ends: now + 22 * H }, { ...base, id: 'finie', kind: 'closed', start: 60000, ends: now + 5 * H }, { ...base, id: 'plus tard', kind: 'closed', start: 90000, starts: now + 60 * H },
+    { ...base, id: 'bouchon', kind: 'jam', level: 3, delay: 900, start: 10000 }, { ...base, id: 'accident', kind: 'accident', start: 12000 }, { ...base, id: 'chantier', kind: 'works', start: 120000, length: 5000 }, { ...base, id: 'petit', kind: 'works', start: 140000, length: 200 }, { ...base, id: 'double', kind: 'works', start: 121500, length: 5000 },
+  ];
+  assert.deepEqual(dueAt(list, at, now).map((h) => h.id), ['nuit', 'chantier']);
+  assert.deepEqual(dueAt(list, () => now + 600000, now).map((h) => h.id), ['bouchon', 'accident', 'finie', 'chantier'], 'maintenant : les bouchons et les accidents comptent');
+  // Tout le tracé est couvert, par cadres que TomTom accepte.
+  const boxes = areasAlong(straight(500)).map((b) => b.split(',').map(Number));
+  assert.ok(boxes.length >= 1 && boxes.length <= 8);
+  assert.ok(boxes.every(([w, s, e, n]) => (n - s) * 111 * (e - w) * 111 * Math.cos((47 * Math.PI) / 180) < 10000));
+  const far = eastward(500);
+  assert.ok(boxes.some(([w, , e]) => w <= far.lon && e >= far.lon));
+});
+
+test('stations : l’enseigne vient d’OpenStreetMap, et n’est demandée qu’une fois', async () => {
+  const j = { elements: [{ type: 'node', lat: 48.0001, lon: 2, tags: { amenity: 'fuel', brand: 'Total Access' } }, { type: 'way', center: { lat: 48.01, lon: 2 }, tags: { name: 'Station du Lac' } }, { type: 'node', lat: 48.02, lon: 2, tags: {} }] };
+  assert.deepEqual(readBrands(j).map((b) => b.name), ['Total Access', 'Station du Lac']);
+  const list = [{ id: 'x1', lat: 48, lon: 2 }, { id: 'x2', lat: 48.02, lon: 2 }];
+  let asked = 0;
+  const ask = async () => { asked++; return j; };
+  assert.equal(await nameStations(list, ask), true);
+  assert.deepEqual(list.map((s) => s.brand), ['Total Access', null]);
+  assert.equal(await nameStations([{ id: 'x1', lat: 48, lon: 2 }], ask), true);
+  assert.equal(asked, 1);
 });

@@ -1,7 +1,7 @@
 // Cœur de l'appli : relie le GPS, la carte, le guidage, la musique et les réglages.
 import { Alerts } from './alerts.js';
 import { listen, retune } from './audio.js';
-import { Emitter, duration, store, wait } from './base.js';
+import { Emitter, clock, decimal, duration, store, wait, written } from './base.js';
 import { CARDS } from './cards.js';
 import { ChargeService, choose } from './charge.js';
 import { Chime } from './chime.js';
@@ -20,12 +20,15 @@ import { travelTime } from './route.js';
 import { FUELS, FuelService, LimitService, WeatherService } from './services.js';
 import { PAINTS } from './vehicle.js';
 import { SpotifyService } from './spotify.js';
+import { findStops, stopPlace } from './stops.js';
+import { nameStations } from './brands.js';
 import { Straight } from './straight.js';
 import { PARIS, isNight, sunDay } from './sun.js';
 import { TiltService } from './tilt.js';
 import { RouteGrid, TrafficService, aheadOnRoad, delayAhead, placeOnRoute } from './traffic.js';
 import { TripMeter } from './trip.js';
 import { VOICES, Voice } from './voice.js';
+import { Voyage } from './voyage.js';
 
 const YES = [true, [false, true]], NO = [false, [false, true]];
 const between = (a, b) => (v) => Number.isFinite(v) && v >= a && v <= b;
@@ -90,6 +93,8 @@ const SETTINGS = {
   works: YES,
   weather: YES,
   reroute: YES,
+  // Longs trajets : où faire le plein ou recharger
+  stops: YES,
   alertVoice: YES,
   // Affichage
   look: ['auto', ['auto', 'day', 'night']],
@@ -176,6 +181,7 @@ export class Model extends Emitter {
   chime = new Chime();
   spotify = new SpotifyService();
   lyrics = new LyricsService();
+  voyage = new Voyage(this);
 
   time = Date.now();
   night = true;
@@ -194,8 +200,13 @@ export class Model extends Emitter {
   /** Compteur au départ du trajet guidé, puis son bilan une fois arrivé : { meters, seconds, average }. */
   leg = null;
   recap = null;
-  /** Arrêt en route : la destination à reprendre ensuite. */
+  /** Arrêt en route : la destination à reprendre ensuite, puis celles d'après. */
   after = null;
+  later = [];
+  /** Heures prévues aux étapes suivantes, en secondes après l'arrivée à la prochaine. */
+  tail = [];
+  /** Où faire le plein ou recharger sur ce trajet : null, ou { state: 'busy' | 'ready' | 'none', list }. */
+  advice = null;
   /** Rend les routes dessinées autour d'une position. Posé par la carte. */
   around = () => [];
 
@@ -340,6 +351,15 @@ export class Model extends Emitter {
     return { need, unit: garage.unit, euros: need * unitPrice, tolls: (paying / 1000) * TOLL };
   }
 
+  /** De quoi chercher où s'arrêter sur ce tracé. `left` : ce que contient la voiture, en litres ou en kWh, à `along` mètres du départ. */
+  demand(route, { along = 0, seconds = route.time, left = (this.garage.part ?? 0) * this.garage.full } = {}) {
+    const { garage, settings } = this, { line, steps } = route;
+    return {
+      line, along, end: line.length, left, full: garage.full, per: garage.need({ meters: line.length, seconds }, this.weather.now?.temperature) / Math.max(1, line.length),
+      electric: garage.electric, car: settings, kind: settings.fuel, motorway: (at) => /^A\s?\d/.test(steps.findLast((s) => s.at <= at)?.road ?? ''),
+    };
+  }
+
   /** Prix des stations ou des bornes autour d'ici, selon ta voiture. */
   refuel() {
     if (this.garage.electric) this.charge.update(this.here, this.settings.power); else this.fuel.update(this.here, this.settings.fuel);
@@ -366,6 +386,9 @@ export class Model extends Emitter {
       // L'iPad avait fermé l'appli en plein trajet : le guidage reprend dès la première position.
       this.#resumed = store.get('leg');
       this.after = store.get('after');
+      this.later = store.get('later', []);
+      // Fermée pendant un arrêt : la destination reprise est déjà l'étape suivante.
+      if (this.after && distance(this.after, back) < 5) this.after = this.later.shift() ?? null;
       this.nav.avoid = this.avoid;
       this.nav.speaks = this.settings.voice;
       this.nav.start(back, this.gps.fix);
@@ -408,7 +431,29 @@ export class Model extends Emitter {
     this.#cruising();
     this.#awake();
     this.#askCar();
+    if (this.advice) this.#remind();
+    this.#departure();
     this.touch();
+  }
+
+  #called = 0;
+  /** Voyage préparé : un rappel quand l'heure du départ approche, si l'appli est ouverte. */
+  #departure() {
+    const v = this.voyage.planned, left = v ? v.start - this.time : -1;
+    if (!v || this.demo || this.nav.active || left < 0 || left > 2700000 || this.#called === v.start || this.alerts.current) return;
+    this.#called = v.start;
+    this.alerts.show('leave', `Départ à ${clock(v.start)}`, `Vers ${this.nameOf(v.to)}, arrivée vers ${clock(v.end)}`, { seconds: 60, act: 'Voir', run: () => this.emit('sheet', 'voyage') });
+  }
+
+  /** Départ du voyage préparé : chaque arrêt et chaque étape à la suite, puis l'arrivée. */
+  depart() {
+    const { voyage } = this, [first, next = null, ...rest] = voyage.queue;
+    if (!first) return;
+    if (voyage.ask.level !== null) this.garage.part = voyage.ask.level;
+    this.places.remember(voyage.ask.to);
+    voyage.ask.started = Date.now();
+    this.emit('close');
+    this.guide(first, next, rest);
   }
 
   #asking = Date.now() + 6500;
@@ -546,6 +591,10 @@ export class Model extends Emitter {
     }
     this.#place();
     this.emit('route', route);
+    if (!route) {
+      this.advice = null;
+      this.#hush();
+    } else if (!this.demo) this.#advise(route, again);
     // À l'arrêt, on montre d'abord tout le trajet. En roulant, la prochaine consigne passe avant le spectacle.
     if (route && !again && this.gps.kmh < 15) this.emit('preview');
     if (route && !again && !this.demo) this.#quote(route);
@@ -559,6 +608,76 @@ export class Model extends Emitter {
     const left = garage.part === null ? null : garage.part * garage.full, short = left !== null && f.need > left - garage.full * RESERVE;
     const cost = `Environ ${money(f.euros)} ${garage.electric ? 'de recharge' : 'de carburant'}${f.tolls >= 0.5 ? ` et ${money(f.tolls)} de péage` : ''}`;
     this.say(short ? `${cost}. ${garage.electric ? 'Il faudra recharger' : 'Il faudra faire le plein'} en route` : cost, 7000);
+  }
+
+  #advising = 0;
+  #reminded = null;
+  /** Long trajet : cherche où faire le plein ou recharger, puis le propose. Le conducteur choisit. */
+  async #advise(route, again = false) {
+    const { garage, nav } = this, along = nav.progress?.along ?? 0, turn = ++this.#advising;
+    if (!garage.known || garage.part === null || !this.settings.stops) {
+      this.advice = null;
+      return;
+    }
+    const before = again ? this.advice : null;
+    // Simple changement de route : les mêmes stations sont recollées au nouveau tracé.
+    if (before?.state === 'ready') {
+      const list = before.list.flatMap((s) => { const m = route.line.match(s); return m && m.offset < 3500 && m.along > along + 500 ? [{ ...s, along: m.along }] : []; });
+      if (list.length) {
+        this.advice = { ...before, list };
+        return;
+      }
+    }
+    const need = this.demand(route, { along });
+    let list = null;
+    this.advice = { state: 'busy', list: [] };
+    try {
+      list = await findStops(need);
+      if (list?.length && !need.electric) await Promise.race([nameStations(list), wait(3500)]).catch(() => {});
+    } catch { list = []; }
+    if (turn !== this.#advising || nav.route !== route) return;
+    this.advice = list && { state: list.length ? 'ready' : 'none', list };
+    if (list?.length) this.#propose(list[0], 25);
+    this.touch();
+  }
+
+  #propose(s, seconds) {
+    const { garage } = this, ahead = s.along - (this.nav.progress?.along ?? 0), name = garage.electric ? s.name : s.brand || s.city;
+    this.#reminded = s.id;
+    this.alerts.show(garage.electric ? 'charge' : 'fuel', `${garage.electric ? 'Recharge' : 'Plein'} dans ${written(ahead)}`, `${name} · ${decimal(s.price, garage.electric ? 2 : 3)} €${s.detour.seconds > 100 ? ` · détour ${duration(s.detour.seconds)}` : ''}`, {
+      seconds, key: 'stop' + s.id + (ahead < 15000), act: 'Ajouter', run: () => this.addStop(s),
+    });
+  }
+
+  /** Ajoute l'arrêt proposé : on y passe, puis le trajet reprend. */
+  addStop(s) {
+    this.advice = null;
+    this.#hush();
+    this.stopBy(stopPlace(s, this.garage.electric));
+  }
+
+  /** Le conseil affiché ne vaut plus : il s'en va. */
+  #hush() { if (['fuel', 'charge'].includes(this.alerts.current?.kind)) this.alerts.dismiss(); }
+
+  /** Niveau donné par le conducteur. En plein trajet, les arrêts conseillés en dépendent. */
+  fill(part) {
+    this.garage.part = part;
+    if (this.nav.phase === 'guiding' && this.nav.route && !this.demo) this.#advise(this.nav.route);
+  }
+
+  /** L'arrêt conseillé approche et n'a pas été ajouté : un seul rappel, à temps pour sortir. */
+  #remind() {
+    const s = this.advice?.state === 'ready' ? this.advice.list[0] : null, p = this.nav.progress;
+    if (!s || !p || this.alerts.current) return;
+    const ahead = s.along - p.along;
+    if (ahead < 1500) {
+      // Dépassé : les suivants de la liste, sinon une nouvelle recherche.
+      this.advice = { ...this.advice, list: this.advice.list.filter((x) => x.along - p.along > 1500).sort((a, b) => a.along - b.along) };
+      if (!this.advice.list.length) this.#advise(this.nav.route);
+    } else if (ahead < 14000 && this.#reminded !== s.id + 'near') {
+      this.#propose(s, 30);
+      this.#reminded = s.id + 'near';
+    }
   }
 
   #place() {
@@ -639,16 +758,34 @@ export class Model extends Emitter {
   }
 
   /** Guidage dans Opel Dash : la carte porte le tracé. */
-  guide(place, after = null) {
+  guide(place, after = null, later = []) {
     if (this.demo) this.emit('stopDemo');
     this.wazeTrip = null;
     this.after = after;
+    this.later = after ? later : [];
     if (after) store.set('after', after); else store.remove('after');
+    if (this.later.length) store.set('later', this.later); else store.remove('later');
+    this.#ahead([place, ...(after ? [after, ...this.later] : [])]);
     this.#avoided.clear();
     this.nav.avoid = this.avoid;
     this.nav.speaks = this.settings.voice;
     this.nav.start(place, this.gps.fix);
     this.emit('recenter');
+  }
+
+  #heads = 0;
+  /** Temps de route entre les étapes qui suivent, arrêts compris : pour annoncer l'heure d'arrivée finale. */
+  async #ahead(list) {
+    const turn = ++this.#heads;
+    let sum = 0;
+    this.tail = [];
+    for (let i = 1; i < list.length; i++) {
+      const s = await travelTime(list[i - 1], list[i], this.avoid).catch(() => null);
+      if (turn !== this.#heads || s === null) return;
+      sum += s + (list[i - 1].stay ?? list[i - 1].minutes ?? (list[i - 1].refill ? 6 : 0)) * 60;
+      this.tail = [...this.tail, sum];
+    }
+    this.touch();
   }
 
   /** Comment tu appelles ce lieu : « Maison » plutôt que son numéro de rue. */
@@ -659,21 +796,27 @@ export class Model extends Emitter {
     if (p) this.go(p); else this.emit('ask', id);
   }
 
-  /** Arrêt en route : on y passe d'abord, puis le trajet reprend vers la destination de départ. */
+  /** Arrêt en route : on y passe d'abord, puis le trajet reprend comme prévu. */
   stopBy(place) {
-    const to = this.after ?? this.nav.destination;
+    const to = this.nav.destination, rest = this.after ? [this.after, ...this.later] : [];
     if (this.demo || !to || this.nav.phase !== 'guiding') {
       this.go(place);
       return;
     }
-    this.places.remember(place);
+    if (!place.refill) this.places.remember(place);
     this.emit('close');
-    this.guide(place, to);
+    this.guide(place, to, rest);
     this.say(`Arrêt ajouté. Ensuite : ${this.nameOf(to)}`);
   }
 
-  /** L'arrêt est fini : on reprend la route prévue. */
-  onward() { if (this.after) this.guide(this.after); }
+  /** L'arrêt est fini : on reprend la route prévue. `skip` : on n'y est pas allé. */
+  onward(skip = false) {
+    if (!this.after) return;
+    const { refill } = this.nav.destination ?? {}, [next = null, ...rest] = this.later;
+    // Plein ou recharge faits : la voiture repart avec ce qui était prévu.
+    if (refill && !skip) this.garage.part = Math.max(refill, this.garage.part ?? 0);
+    this.guide(this.after, next, rest);
+  }
 
   /** Ouvre l'appli Waze ; si l'iPad ne l'ouvre pas, on propose une autre porte. */
   openWaze(place = this.wazeTrip) {
@@ -687,8 +830,10 @@ export class Model extends Emitter {
   }
 
   stopGuidance() {
-    this.wazeTrip = this.after = null;
+    this.wazeTrip = this.after = this.advice = null;
+    this.later = [];
     store.remove('after');
+    store.remove('later');
     if (this.demo) this.emit('stopDemo');
     this.nav.stop();
     this.touch();
