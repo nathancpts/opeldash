@@ -83,8 +83,9 @@ function spark(c, w, h, { values, tone, floor, ceiling, night }) {
   dot(c, last[0], last[1], 5.5, tone, night);
 }
 
-const CARDS = {
+export const CARDS = {
   arrival: {
+    title: 'Arrivée',
     html: '<div class="row"><div><small class="up" data-a></small><b class="wide" data-b></b></div><div class="end"><small class="ink" data-c></small><b class="big green" data-d></b></div></div><canvas></canvas>',
     show: (m) => m.nav.phase === 'guiding' && !!m.nav.progress,
     text: (m) => {
@@ -128,6 +129,7 @@ const CARDS = {
     },
   },
   trip: {
+    title: 'Trajet',
     html: '<div class="row"><b class="wide" data-a></b><div class="end"><small class="ink" data-b></small><small data-c></small></div></div><canvas></canvas><small data-d></small>',
     text: ({ trip: t }) => ({
       a: [decimal(t.kilometers), 'KM'],
@@ -140,13 +142,14 @@ const CARDS = {
     }),
   },
   rain: {
+    title: 'Pluie',
     html: '<div class="row"><b class="big blue" data-a></b><small class="ink strong" data-b></small></div><canvas></canvas><div class="thirds"><small class="ink">Maint.</small><small>+1 h</small><small>+2 h</small></div>',
     text(m) {
       const r = m.weather.now?.rain, first = r ? r.amounts.findIndex((v) => v >= 0.1) : -1;
       const total = r ? r.amounts.reduce((s, v) => s + v, 0) : 0;
       const when = r ? r.start + first * 900000 : 0;
       return {
-        a: !r ? 'Pluie : en attente' : first < 0 ? 'Pas de pluie' : when - m.time < 600000 ? 'Pluie en cours' : 'Pluie à ' + clock(when),
+        a: !r ? 'Pluie : en attente' : first < 0 ? (m.weather.now.code >= 51 && m.weather.now.code <= 57 ? 'Quelques gouttes' : 'Pas de pluie') : when - m.time < 600000 ? 'Pluie en cours' : 'Pluie à ' + clock(when),
         b: total >= 0.1 ? decimal(total, 1) + ' mm' : '',
       };
     },
@@ -174,6 +177,7 @@ const CARDS = {
     },
   },
   fuel: {
+    title: 'Essence',
     action: 'fuel',
     html: '<div class="row"><small class="strong" data-a></small><b class="price green" data-b></b></div><canvas></canvas><small data-c></small>',
     text(m) {
@@ -189,7 +193,7 @@ const CARDS = {
       const list = m.fuel.stations.slice(0, 9), best = m.fuel.cheapest?.id;
       if (!list.length) return;
       const cost = list.map((s) => s.price), low = Math.min(...cost) - 0.04, high = Math.max(low + 0.12, ...cost);
-      const gap = 9, bw = Math.min(26, (w - gap * (list.length - 1)) / list.length);
+      const gap = 9, bw = Math.min(44, (w - gap * (list.length - 1)) / list.length);
       list.forEach((s, i) => {
         const len = Math.max(9, h * (0.16 + (0.84 * (s.price - low)) / (high - low))), x = i * (bw + gap), y = h - len;
         const g = c.createLinearGradient(0, y, 0, h), on = s.id === best;
@@ -205,6 +209,7 @@ const CARDS = {
     },
   },
   compass: {
+    title: 'Boussole',
     html: '<canvas class="full"></canvas><div class="over"><b class="wide" data-a></b><b class="wide red" data-b></b></div>',
     live: true,
     text: ({ gps }) => ({
@@ -228,7 +233,7 @@ const CARDS = {
         c.lineTo(...point(off, r));
         c.stroke();
       }
-      c.font = '700 15px Archivo, sans-serif';
+      c.font = '600 17px Saira, sans-serif';
       c.textAlign = 'center';
       c.textBaseline = 'middle';
       for (const [name, d] of [['N', 0], ['E', 90], ['S', 180], ['O', 270]]) {
@@ -253,6 +258,7 @@ const CARDS = {
     },
   },
   altitude: {
+    title: 'Altitude',
     html: '<div class="row"><b class="wide" data-a></b><div class="end"><small class="strong indigo" data-b></small><small data-c></small></div></div><canvas></canvas><small data-d></small>',
     text({ trip: t, gps }) {
       const a = gps.fix?.altitude ?? t.altitudes[t.altitudes.length - 1] ?? null;
@@ -269,6 +275,7 @@ const CARDS = {
     },
   },
   tilt: {
+    title: 'Roulis',
     action: 'tilt',
     live: true,
     html: '<canvas class="full"></canvas><div class="row top"><small class="strong amber">Roulis</small><small data-b></small></div><div class="over"><b class="wide" data-a></b></div>',
@@ -300,6 +307,7 @@ const CARDS = {
     },
   },
   sun: {
+    title: 'Soleil',
     html: '<div class="row"><div><small data-a></small><b class="wide" data-b></b></div><small class="end" data-c></small></div><canvas></canvas>',
     text({ sun: d, time }) {
       const up = d.sunrise && time < d.sunrise, say = (t) => (t ? clock(t) : '--');
@@ -366,6 +374,8 @@ class Ease {
 
 export class DataCards {
   #cards = [];
+  #wanted = [];
+  #picked = '';
   #ease = new Ease();
 
   /** `act` reçoit l'action d'une carte touchée : « fuel » ou « tilt ». */
@@ -377,19 +387,22 @@ export class DataCards {
       const parts = {};
       for (const p of box.querySelectorAll('[data-a],[data-b],[data-c],[data-d]')) parts[Object.keys(p.dataset)[0]] = p;
       root.append(box);
-      this.#cards.push({ ...card, box, parts, canvas: box.querySelector('canvas'), shown: {} });
+      this.#cards.push({ ...card, name, box, parts, canvas: box.querySelector('canvas'), shown: {} });
     }
   }
 
-  /** Largeur de chaque carte selon la place disponible. */
-  layout(width) {
-    const n = width > 1250 ? 5 : width > 900 ? 4 : width > 620 ? 3 : 1.35;
-    this.root.style.setProperty('--card', `${(width - 14 * Math.floor(n - 1)) / n}px`);
+  /** Widgets à montrer, dans l'ordre choisi. `count` : combien tiennent à l'écran. */
+  pick(names, count) {
+    const id = names + ':' + count;
+    if (id === this.#picked) return;
+    this.#picked = id;
+    this.#wanted = names.slice(0, count);
+    for (const k of this.#cards) k.box.style.order = this.#wanted.indexOf(k.name);
   }
 
   update(model) {
     for (const k of this.#cards) {
-      const on = !k.show || k.show(model);
+      const on = this.#wanted.includes(k.name) && (!k.show || k.show(model));
       if (k.box.hidden === on) k.box.hidden = !on;
       if (!on) continue;
       for (const [key, value] of Object.entries(k.text(model))) {

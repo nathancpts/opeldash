@@ -4,6 +4,8 @@ export class Voice {
   #synth = globalThis.speechSynthesis ?? null;
   #voice = null;
   #ready = false;
+  /** Débit : 1 = normal. */
+  rate = 1;
 
   constructor() {
     this.#pick();
@@ -19,13 +21,14 @@ export class Voice {
     this.#synth.speak(u);
   }
 
-  say(text) {
+  /** Une consigne de guidage coupe la phrase en cours ; une alerte (`gentle`) attend son tour. */
+  say(text, { gentle = false } = {}) {
     if (!this.#synth || !text) return;
-    this.#synth.cancel();
+    if (!gentle) this.#synth.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'fr-FR';
     if (this.#voice) u.voice = this.#voice;
-    u.rate = 1;
+    u.rate = this.rate;
     this.#synth.speak(u);
   }
 

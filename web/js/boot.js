@@ -39,7 +39,7 @@ export async function playBoot(root, { night, name, landing, quick = false }) {
       box('inset:0;overflow:hidden;-webkit-mask:url(img/boot-car.webp) 0 0/100% 100%;mask:url(img/boot-car.webp) 0 0/100% 100%', box(`left:0;top:-10%;width:${side * 0.26}px;height:120%;background:linear-gradient(90deg,transparent,rgb(255 255 255 / .55),transparent);opacity:0`)),
       ...LAMPS.map(([x, y]) => box(at(side * x, side * y, side * 0.36, side * 0.17) + 'opacity:0', box(`inset:0;border-radius:50%;background:rgb(156 203 255 / .55);filter:blur(${side * 0.04}px)`) + box(at(side * 0.18, side * 0.085, side * 0.17, side * 0.036) + `border-radius:50%;background:#fff;filter:blur(${side * 0.01}px)`))),
     ].join(''))
-    + box(`left:20px;right:20px;top:${Math.min(H - 56, my + side * 0.44) - 20}px;text-align:center;font:600 32px Archivo;font-stretch:125%;color:${night ? '#fff' : '#10151f'};opacity:0`)
+    + box(`left:20px;right:20px;top:${Math.min(H - 56, my + side * 0.44) - 20}px;text-align:center;font:600 34px Geist;letter-spacing:-.025em;color:${night ? '#fff' : '#10151f'};opacity:0`)
     + box(at(mx + (ARROW.x - 0.5) * side, my + (ARROW.y - 0.5) * side, side * ARROW.side, side * ARROW.side) + 'opacity:0', '<img src="img/boot-arrow.webp" alt="" style="inset:0;width:100%;height:100%">');
 
   const [back, glow, shade, logo, hello, arrow] = root.children, [ring, car, sheen, ...lamps] = logo.children;

@@ -94,7 +94,9 @@ export function readWeather(j) {
   const q = j.minutely_15;
   return {
     temperature: Math.round(c.temperature_2m),
-    code: c.weather_code ?? 0,
+    // « Pluie » annoncée mais rien ne tombe dans le quart d'heure : quelques gouttes.
+    code: [61, 80].includes(c.weather_code) && q?.precipitation?.length && !(q.precipitation[0] >= 0.1) ? 51 : c.weather_code ?? 0,
+    gust: c.wind_gusts_10m ?? 0,
     day: c.is_day === 1,
     /** Risque de chaussée glissante, comme sur l'ordinateur de bord d'une voiture. */
     icy: c.temperature_2m <= 3,
@@ -132,7 +134,7 @@ export class WeatherService extends Emitter {
       const w = readWeather(await request('https://api.open-meteo.com/v1/forecast?' + query({
         latitude: c.lat.toFixed(3),
         longitude: c.lon.toFixed(3),
-        current: 'temperature_2m,weather_code,is_day',
+        current: 'temperature_2m,weather_code,is_day,wind_gusts_10m',
         minutely_15: 'precipitation',
         forecast_minutely_15: 12,
         timeformat: 'unixtime',

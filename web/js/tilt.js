@@ -19,10 +19,16 @@ export class TiltService extends Emitter {
   #raw = null;
   #zero = store.get('tilt', 0);
   #on = false;
+  /** Reçoit l'accélération sans la pesanteur, pour affiner la vitesse. */
+  feed = null;
+  /** Vrai quand le widget du roulis est ouvert : inutile de le calculer sinon. */
+  watched = false;
   #listen = (e) => {
-    const g = e.accelerationIncludingGravity;
+    const g = e.accelerationIncludingGravity, a = e.acceleration;
+    if (a && a.x !== null) this.feed?.(a.x, a.y, a.z);
     if (!g || g.x === null) return;
     this.allowed = true;
+    if (!this.watched) return;
     const n = Math.hypot(g.x, g.y, g.z) || 1;
     this.#add(rollFrom(g.x / n, g.y / n, g.z / n));
   };

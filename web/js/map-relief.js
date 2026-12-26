@@ -1,6 +1,8 @@
 // Carte de l'appli : elle suit la voiture et tourne dans le sens de la route. En 3D inclinée, ou en 2D vue de dessus.
+import { KINDS, lineColor } from './alerts.js';
 import { clamp, delta, lerp, normalize } from './geo.js';
-import { mapImages, mapStyle, roadColors } from './map-style.js';
+import { Liquid } from './liquid.js';
+import { flowLayers, mapImages, mapStyle, roadColors } from './map-style.js';
 
 const PITCH = 62;
 /** Partie du tracé redessinée souvent, juste devant la voiture. */
@@ -18,6 +20,8 @@ const collection = (...features) => ({ type: 'FeatureCollection', features });
 export class ReliefMap {
   following = true;
   map = null;
+  /** Vrai dès que la carte se voit. */
+  drawn = false;
   #opening = null;
   #active = false;
   #ready = false;
@@ -35,6 +39,12 @@ export class ReliefMap {
   #split = -1e9;
   #trimmed = -1e9;
   #turnAt = null;
+  #hazards = [];
+  #incidents = [];
+  #flow = null;
+  /** Choix des réglages : { north, zoom, relief, spots, tone }. */
+  #taste = { north: false, zoom: 'normal', relief: true, spots: 'all', tone: 'blue' };
+  liquid = new Liquid();
 
   constructor(root, car, puck, onFollow) {
     this.root = root;
@@ -61,7 +71,7 @@ export class ReliefMap {
     this.#settle();
     const map = new MapGL({
       container: this.gl,
-      style: mapStyle(this.#night),
+      style: mapStyle(this.#night, this.#taste.tone),
       center: [here.lon, here.lat],
       zoom: this.#view.zoom,
       bearing: this.#view.bearing,
@@ -71,6 +81,7 @@ export class ReliefMap {
       dragRotate: false,
       pitchWithRotate: false,
       fadeDuration: 180,
+      canvasContextAttributes: { antialias: true, powerPreference: 'high-performance' },
       maxTileCacheSize: 160,
     });
     map.touchZoomRotate.enable({ around: 'center' });
@@ -82,18 +93,29 @@ export class ReliefMap {
       mapImages(map, this.#night);
       this.#ready = true;
       this.#shape();
+      this.#names();
       this.#calm();
+      this.#paintFlow();
+      this.#paintHazards();
+      this.#paintIncidents();
+      this.liquid.attach(map);
       this.#split = this.#trimmed = -1e9;
       this.#turnAt = null;
       this.#paintRoute(true);
     });
     const drawn = () => {
-      if (this.cover.classList.contains('off')) return;
+      if (this.drawn) return;
+      this.drawn = true;
       this.cover.classList.add('off');
       this.onDrawn?.();
     };
     map.once('idle', drawn);
     map.once('load', drawn);
+    // En roulant, il reste toujours un morceau à charger : la carte se montre dès les premiers.
+    let pieces = 0;
+    map.on('sourcedata', (e) => {
+      if (!this.drawn && e.tile && e.sourceId === 'osm' && ++pieces === 3) setTimeout(drawn, 450);
+    });
     for (const name of ['dragstart', 'zoomstart']) {
       map.on(name, (e) => {
         const two = (e.originalEvent?.touches?.length ?? 1) > 1;
@@ -131,6 +153,78 @@ export class ReliefMap {
 
   get landing() { return { x: this.#size.w / 2, y: this.#size.h * this.#anchor }; }
 
+  /** Applique les choix des réglages. */
+  set taste(v) {
+    const old = this.#taste;
+    if (Object.keys(v).every((k) => old[k] === v[k])) return;
+    this.#taste = { ...old, ...v };
+    this.#seen = '';
+    if (!this.map) return;
+    if (old.tone !== this.#taste.tone) {
+      this.#ready = false;
+      this.map.setStyle(mapStyle(this.#night, this.#taste.tone), { diff: false });
+      return;
+    }
+    this.#shape();
+    this.#names();
+  }
+
+  #names() {
+    if (!this.#ready) return;
+    const { spots } = this.#taste, set = (id, on) => this.map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+    set('spot', spots === 'all');
+    set('famous', spots !== 'none');
+  }
+
+  // -------------------------------------------------------------- Info trafic
+
+  /** Adresse des lignes de circulation, ou null. Une nouvelle adresse redemande les couleurs du moment. */
+  set flow(url) {
+    if (url === this.#flow) return;
+    const had = !!this.#flow;
+    this.#flow = url;
+    if (!this.#ready) return;
+    const source = this.map.getSource('flow');
+    if (url && had && source) source.setTiles([url]); else this.#paintFlow();
+  }
+
+  #paintFlow() {
+    const { map } = this;
+    if (!this.#ready) return;
+    for (const id of ['flow-line', 'flow-casing']) if (map.getLayer(id)) map.removeLayer(id);
+    if (map.getSource('flow')) map.removeSource('flow');
+    if (!this.#flow) return;
+    map.addSource('flow', { type: 'vector', tiles: [this.#flow], minzoom: 6, maxzoom: 15 });
+    for (const l of flowLayers(this.#night)) map.addLayer(l, 'far-glow');
+  }
+
+  /** Perturbations du trajet : leur partie de route passe en rouge ou en orange. */
+  set hazards(list) {
+    this.#hazards = list;
+    this.#paintHazards();
+  }
+
+  #paintHazards() {
+    const line = this.#route?.line;
+    if (!this.#ready) return;
+    this.map.getSource('hazard')?.setData(collection(...(line ? this.#hazards : []).filter((h) => h.end - h.start > 8)
+      .map((h) => ({ ...lineString(line.slice(h.start, h.end)), properties: { color: lineColor(h) } }))));
+  }
+
+  /** Toutes les perturbations des environs, avec leur bulle. */
+  set incidents(list) {
+    this.#incidents = list;
+    this.#paintIncidents();
+  }
+
+  #paintIncidents() {
+    if (!this.#ready) return;
+    this.map.getSource('incidents')?.setData(collection(...this.#incidents.map((i) => {
+      const p = i.points[0];
+      return { type: 'Feature', properties: { kind: i.kind, rank: KINDS[i.kind].rank }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } };
+    })));
+  }
+
   /** Vraie : vue de dessus. */
   set flat(v) {
     if (this.#flat === v) return;
@@ -141,7 +235,7 @@ export class ReliefMap {
   /** Immeubles en volume quand la carte est inclinée, simples contours vue de dessus. */
   #shape() {
     if (!this.#ready) return;
-    const solid = !this.#flat || this.#view.pitch > 6;
+    const solid = this.#taste.relief && (!this.#flat || this.#view.pitch > 6);
     if (this.map.getLayoutProperty('buildings', 'visibility') !== (solid ? 'visible' : 'none')) {
       this.map.setLayoutProperty('buildings', 'visibility', solid ? 'visible' : 'none');
       this.map.setLayoutProperty('footprints', 'visibility', solid ? 'none' : 'visible');
@@ -149,11 +243,12 @@ export class ReliefMap {
   }
 
   get #tilt() { return this.#flat ? 0 : PITCH; }
-  get #zoom() { return reliefZoom(this.car.speed) - (this.#flat ? 0.25 : 0); }
+  get #zoom() { return reliefZoom(this.car.speed) - (this.#flat ? 0.25 : 0) + { near: 0.6, normal: 0, far: -0.75 }[this.#taste.zoom]; }
+  get #course() { return this.#taste.north ? 0 : this.car.course; }
 
   /** Vue voulue, tout de suite. */
   #settle() {
-    this.#view = { zoom: this.#zoom, bearing: this.car.course, anchor: this.#anchor, room: this.#room, pitch: this.#tilt };
+    this.#view = { zoom: this.#zoom, bearing: this.#course, anchor: this.#anchor, room: this.#room, pitch: this.#tilt };
   }
 
   set night(v) {
@@ -161,7 +256,7 @@ export class ReliefMap {
     this.#night = v;
     if (!this.map) return;
     this.#ready = false;
-    this.map.setStyle(mapStyle(v), { diff: false });
+    this.map.setStyle(mapStyle(v, this.#taste.tone), { diff: false });
   }
 
   follow(now = false) {
@@ -220,7 +315,7 @@ export class ReliefMap {
         v.pitch = Math.abs(tilt - v.pitch) < 0.1 ? tilt : v.pitch + (tilt - v.pitch) * (1 - Math.exp(-dt / 0.22));
         this.#shape();
       }
-      v.bearing = normalize(v.bearing + delta(v.bearing, car.course) * (1 - Math.exp(-dt / 0.6)));
+      v.bearing = normalize(v.bearing + delta(v.bearing, this.#course) * (1 - Math.exp(-dt / 0.6)));
       v.anchor += (this.#anchor - v.anchor) * (1 - Math.exp(-dt / 0.25));
       v.room += (this.#room - v.room) * (1 - Math.exp(-dt / 0.25));
       const id = [car.here.lat.toFixed(7), car.here.lon.toFixed(7), v.zoom.toFixed(3), v.bearing.toFixed(2), v.anchor.toFixed(4), v.room.toFixed(1), v.pitch.toFixed(2), this.#extra.toFixed(2)].join();
@@ -244,6 +339,7 @@ export class ReliefMap {
     if (!this.#ready) return;
     this.#calm();
     this.#paintRoute(true);
+    this.#paintHazards();
   }
 
   /** Les routes se font plus discrètes pendant un guidage. */

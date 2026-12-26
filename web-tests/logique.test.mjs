@@ -4,7 +4,12 @@ import assert from 'node:assert/strict';
 import { RouteLine, bearing, compass, decodePolyline6, delta, distance, offset } from '../web/js/geo.js';
 import { HORIZON, PARIS, isNight, sunAltitude, sunDay } from '../web/js/sun.js';
 import { clock, decimal, duration, price, spoken, written, Queue } from '../web/js/base.js';
-import { LocationService, SpeedFilter } from '../web/js/location.js';
+import { LocationService } from '../web/js/location.js';
+import { SpeedFilter } from '../web/js/speed.js';
+import { Alerts, KINDS, detailOf, skyAlert } from '../web/js/alerts.js';
+import { RouteGrid, TrafficService, aheadOnRoad, areaFor, delayAhead, placeOnRoute, readIncidents } from '../web/js/traffic.js';
+import { FAMOUS, SPOTS } from '../web/js/map-spots.js';
+import { outline } from '../web/js/icons.js';
 import { CarMotion } from '../web/js/motion.js';
 import { TripMeter } from '../web/js/trip.js';
 import { rollFrom } from '../web/js/tilt.js';
@@ -80,22 +85,62 @@ test('écriture des distances et des durées', () => {
 
 test('vitesse : rien à l’arrêt, départ franc, arrêt franc', () => {
   const f = new SpeedFilter();
-  for (const v of [0.4, 1.3, 0.9, 1.5, 0.2, 1.1, 1.6, 0.8]) f.add(v, 8);
-  assert.equal(f.kmh, 0, 'les petits sauts du GPS ne comptent pas');
-  f.add(3, 8);
-  assert.equal(f.kmh, 0, 'une seule mesure ne suffit pas');
-  f.add(3.2, 8);
-  assert.ok(f.kmh > 9);
-  for (let i = 0; i < 6; i++) f.add(13.9, 5);
-  assert.equal(f.kmh, 50);
-  f.add(0.2, 5);
-  f.add(0, 5);
-  f.add(0, 5);
-  assert.equal(f.kmh, 0);
-  // Vitesse inconnue de la puce (null) : traitée comme l'arrêt.
-  f.add(null, 5);
-  assert.equal(f.kmh, 0);
+  let t = 1e6;
+  const add = (v, accuracy = 8) => f.add(v, accuracy, (t += 1000)), kmh = () => Math.round(f.at(t + 200) * 3.6);
+  for (const v of [0.4, 1.3, 0.9, 1.5, 0.2, 1.1, 1.6, 0.8]) {
+    add(v);
+    assert.equal(kmh(), 0, 'les petits sauts du GPS ne comptent pas');
+  }
+  add(1.9);
+  assert.equal(kmh(), 0, 'une seule mesure faible ne suffit pas');
+  add(3.2);
+  assert.ok(kmh() > 9);
+  for (let i = 0; i < 8; i++) add(13.9);
+  assert.equal(kmh(), 50);
+  // Une mesure folle isolée n'arrête pas le compteur.
+  add(0);
+  assert.ok(kmh() > 45);
+  add(0);
+  add(0);
+  assert.equal(kmh(), 0);
+  add(null);
+  assert.equal(kmh(), 0);
 });
+
+/** Conduite simulée : GPS une fois par seconde, avec une demi-seconde de retard et du bruit, comme sur l'iPad. */
+function drive({ sensors }) {
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const noise = (s) => s * Math.sqrt(-2 * Math.log(random() + 1e-9)) * Math.cos(2 * Math.PI * random());
+  const real = [];
+  let v = 0;
+  for (let lap = 0; lap < 3; lap++) {
+    for (const [a, d] of [[0, 3], [1.9, 7], [0, 10], [-2.6, 5.2], [0, 4], [1.6, 9], [0, 12], [-1.1, 6], [2, 8], [0, 14], [-2.8, 9], [0, 3]]) {
+      for (let i = 0; i < d * 50; i++) real.push(v = Math.max(0, v + a * 0.02));
+    }
+  }
+  const f = new SpeedFilter(), axis = [0.18, -0.35, 0.92], errors = [], queue = [];
+  real.forEach((now, i) => {
+    const t = 1e6 + i * 20;
+    if (sensors) {
+      const a = ((real[i + 1] ?? now) - (real[i - 1] ?? now)) / 0.04 + 0.06, shake = Math.sin(i * 1.7) + noise(0.3);
+      f.motion(axis[0] * a + shake * 0.3, axis[1] * a + shake, axis[2] * a + shake * 0.4, t);
+    }
+    if (i % 50 === 0) queue.push([t + 200, Math.max(0, real.slice(Math.max(0, i - 49), i + 1).reduce((s, x) => s + x, 0) / Math.min(50, i + 1) + noise(0.12)), t]);
+    while (queue[0]?.[0] <= t) f.add(queue[0][1], 6, queue.shift()[2]);
+    if (i > real.length * 0.67) errors.push(Math.abs(f.at(t) - now) * 3.6);
+  });
+  return { mean: errors.reduce((s, x) => s + x, 0) / errors.length, f };
+}
+
+test('vitesse : proche de la vraie vitesse, même en accélérant', () => {
+  const alone = drive({ sensors: false }), helped = drive({ sensors: true });
+  assert.ok(alone.mean < 3, `GPS seul : ${alone.mean.toFixed(2)} km/h d’écart moyen`);
+  assert.ok(helped.f.forward.axis, 'la direction de l’iPad est apprise');
+  assert.ok(helped.mean < 1.2, `avec les capteurs : ${helped.mean.toFixed(2)} km/h d’écart moyen`);
+  assert.ok(helped.mean < alone.mean / 2);
+});
+
 
 test('GPS : position, tunnel, position approximative, refus', () => {
   let give, fail;
@@ -345,6 +390,110 @@ test('paroles synchronisées', () => {
   assert.equal(simplified('Song - Remastered 2011'), 'Song');
   assert.equal(simplified('Song (feat. Y)'), 'Song');
   assert.equal(simplified('Live'), 'Live');
+});
+
+const street = (...p) => new RouteLine(p.map(([lat, lon]) => ({ lat, lon })));
+const jam = (id, category, coordinates, more = {}) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates }, properties: { id, iconCategory: category, magnitudeOfDelay: 'major', events: [{ description: 'x', code: 1, iconCategory: category }], delayInSeconds: 240, lengthInMeters: 500, roadNumbers: ['A 86'], from: 'porte A', to: 'porte B', ...more } });
+
+test('info trafic : lecture, incendie reconnu, feux tricolores ignorés', () => {
+  const at = [[2.3, 48.87], [2.31, 48.87]];
+  const list = readIncidents({ incidents: [
+    jam('a', 'accident', at), jam('b', 'roadClosed', at, { delayInSeconds: null, magnitudeOfDelay: 'undefined' }),
+    jam('c', 'dangerousConditions', at, { events: [{ description: 'Véhicule en feu' }] }),
+    jam('d', 'dangerousConditions', at, { events: [{ description: 'Feux de signalisation en panne' }] }),
+    { type: 'Feature', geometry: { type: 'Point', coordinates: [2.3, 48.87] }, properties: { id: 'e', iconCategory: 'brokenDownVehicle' } },
+    null, { geometry: null, properties: {} },
+  ] });
+  assert.deepEqual(list.map((i) => i.kind), ['accident', 'closed', 'fire', 'danger', 'broken']);
+  assert.deepEqual([list[0].road, list[0].level, list[0].delay, list[1].delay], ['A86', 3, 240, 0]);
+  assert.deepEqual(readIncidents(null), []);
+  for (const i of list) assert.ok(KINDS[i.kind]);
+});
+
+test('info trafic : seulement ce qui est sur le trajet, dans le bon sens', () => {
+  // 2,2 km vers l'est.
+  const line = street([48.87, 2.30], [48.87, 2.31], [48.87, 2.33]), grid = new RouteGrid(line);
+  const on = (coordinates) => placeOnRoute(readIncidents({ incidents: [jam('x', 'jam', coordinates)] }), line, grid)[0];
+  const same = on([[2.31, 48.87], [2.32, 48.87]]);
+  near(same.start, 731, 12);
+  near(same.end, 1463, 12);
+  assert.equal(on([[2.32, 48.87], [2.31, 48.87]]), undefined, 'sens inverse');
+  assert.equal(on([[2.315, 48.868], [2.315, 48.872]]), undefined, 'rue qui croise');
+  assert.equal(on([[2.31, 48.8712], [2.32, 48.8712]]), undefined, 'rue parallèle à 130 m');
+  const end = on([[2.325, 48.87], [2.35, 48.87]]);
+  near(end.end, line.length, 48, 'bouchon qui continue après notre sortie');
+});
+
+test('info trafic : retard compté une fois, et seulement devant', () => {
+  const h = (start, end, delay) => ({ start, end, delay });
+  assert.equal(delayAhead([h(100, 200, 60), h(150, 250, 90)], 0), 90);
+  assert.equal(delayAhead([h(100, 200, 60), h(300, 400, 90)], 0), 150);
+  assert.equal(delayAhead([h(100, 200, 60), h(300, 400, 90)], 250), 90);
+  assert.equal(delayAhead([h(0, 1000, 100)], 500), 50);
+  const [w, s, e, n] = areaFor(PARIS, street([48.8566, 2.3522], [45.76, 4.83]), 0).split(',').map(Number);
+  assert.ok((n - s) * 111 * (e - w) * 111 * Math.cos((48 * Math.PI) / 180) < 10000, 'cadre accepté par TomTom');
+  assert.ok(s < 48.7 && n > 48.9);
+  assert.equal(TrafficService.clean('  "https://api.tomtom.com/x?key=AbC123&z=1" '), 'AbC123');
+  assert.equal(TrafficService.clean('key = AbC 123\n'), 'AbC123');
+});
+
+test('sans trajet : seulement devant, sur la même route', () => {
+  const list = readIncidents({ incidents: [jam('a', 'accident', [[2.32, 48.87], [2.33, 48.87]]), jam('b', 'accident', [[2.28, 48.87], [2.29, 48.87]]), jam('c', 'accident', [[2.32, 48.87], [2.31, 48.87]])] });
+  const seen = (road) => aheadOnRoad(list, { lat: 48.87, lon: 2.30 }, 90, road).map((i) => i.id);
+  assert.deepEqual(seen('A 86'), ['a']);
+  assert.deepEqual(seen('Rue X'), [], 'trop loin sans connaître la route');
+  assert.deepEqual(aheadOnRoad(list, PARIS, null, 'A 86'), []);
+});
+
+test('alertes : une à la fois, deux annonces, puis elle s’en va', () => {
+  const said = [], a = new Alerts({ say: (t) => said.push(t) });
+  const hazards = [
+    { id: 'j', kind: 'jam', level: 3, words: [], road: 'A86', from: '', length: 900, delay: 300, start: 3100, end: 4000 },
+    { id: 'x', kind: 'accident', level: 0, words: ['Voie fermée'], road: 'A86', from: '', length: 200, delay: 0, start: 3200, end: 3400 },
+    { id: 'w', kind: 'works', level: 1, words: [], road: null, from: 'rue X', length: 50, delay: 0, start: 3150, end: 3180 },
+  ];
+  let now = Date.now();
+  const at = (along, speed = 25) => a.update({ now: (now += 1000), along, speed, hazards });
+  at(0);
+  assert.equal(a.current, null, 'trop loin');
+  assert.equal(a.ahead.length, 3);
+  at(1500);
+  assert.equal(a.current.kind, 'accident', 'le plus grave parle pour les autres');
+  assert.match(said[0], /^Accident dans 1,7 kilomètre\.$/);
+  at(1600);
+  assert.equal(said.length, 1);
+  now += 12000;
+  at(1700);
+  assert.equal(a.current, null, 'elle s’efface');
+  at(2900);
+  assert.ok(a.current.pressing);
+  assert.match(said[1], /Ralentissez/);
+  at(4100);
+  assert.equal(a.current, null);
+  assert.equal(a.ahead.length, 0);
+  assert.equal(detailOf(hazards[0]), 'A86 · +5 min · sur 900 m');
+});
+
+test('alertes météo : ce qui change la conduite, une fois', () => {
+  const t = 1.8e12, w = (o) => ({ code: 3, temperature: 12, gust: 10, rain: null, ...o });
+  const rain = (...amounts) => ({ start: t, amounts });
+  assert.equal(skyAlert(w({}), t), null);
+  assert.equal(skyAlert(w({ rain: rain(0, 0, 0.4, 0.5) }), t).detail, 'Dans 30 minutes environ');
+  assert.equal(skyAlert(w({ rain: rain(0, 0, 1.4, 2) }), t).title, 'Forte pluie bientôt');
+  assert.equal(skyAlert(w({ rain: rain(0.4, 0.5, 0.4) }), t), null, 'il pleut déjà');
+  assert.equal(skyAlert(w({ temperature: 0 }), t).kind, 'ice');
+  assert.equal(skyAlert(w({ gust: 92 }), t).detail, 'Rafales à 90 km/h');
+  const said = [], a = new Alerts({ say: (x) => said.push(x) }), weather = w({ code: 45 });
+  for (let i = 0; i < 40; i++) a.update({ now: t + i * 1000, speed: 20, weather });
+  assert.equal(said.length, 1);
+  const quiet = new Alerts({ say: () => assert.fail() });
+  quiet.update({ now: t, speed: 20, weather, allow: (f) => f !== 'weather' });
+  assert.equal(quiet.current, null);
+});
+
+test('pictogrammes de la carte : tous dessinables', () => {
+  for (const [name, k] of Object.entries(KINDS)) assert.ok(outline(k.icon).paths.length && !outline(k.icon).paths.some((d) => /undefined|NaN/.test(d)), name);
+  assert.ok(Array.isArray(SPOTS) && Array.isArray(FAMOUS));
 });
 
 test('carte : zoom et style valides', () => {

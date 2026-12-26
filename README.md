@@ -17,11 +17,15 @@ Elle n'expire pas. Chaque envoi de code sur `main` qui touche `web/` publie une 
 l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jour affiche la version).
 
 ### Ce qu'elle fait
-- Vitesse GPS lissée (rien à l'arrêt), limitation de la route, alerte rouge au-delà de la limite.
+- Vitesse réelle, recalculée en continu : GPS prolongé jusqu'à l'instant présent, avec les capteurs de mouvement si on les active.
+  Limitation de la route, alerte rouge au-delà (marge au choix). Le chiffre pâlit quand le GPS est imprécis.
 - Carte qui suit la voiture et tourne avec la route, en 3D (immeubles à leur vraie hauteur) ou en 2D. Claire le jour, sombre la nuit.
 - Monuments, musées, parcs, gares, hôpitaux et stations-service, chacun avec son pictogramme : les plus connus d'abord.
-- Guidage au choix : dans Opel Dash (tracé et voix, sans les bouchons) ou dans l'appli Waze (avec les bouchons).
-- Spotify (Premium) avec paroles synchronisées, prix des carburants, pluie des trois prochaines heures, trajet, altitude, roulis.
+- Info trafic TomTom (clé gratuite) : lignes rouges sur les routes, accidents, incendies, travaux, routes barrées contournées toutes seules,
+  heure d'arrivée avec les bouchons. Une seule alerte à la fois, puis elle s'efface. Météo dangereuse et rappel de pause, sans clé.
+- Guidage au choix : dans Opel Dash (tracé et voix) ou dans l'appli Waze.
+- Spotify (Premium) avec paroles synchronisées. Trois widgets au choix, ouverts d'un toucher sur la vitesse.
+- Verre liquide : les blocs déforment la carte comme de vraies lentilles (dessinés par la carte graphique, `web/js/liquid.js`).
 - Fenêtre étroite à côté de Waze : la carte disparaît, le reste se range en colonne.
 - S'ouvre sans réseau, et garde les morceaux de carte déjà vus.
 
@@ -30,9 +34,16 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 2. Redirect URI : `https://nathancpts.github.io/opeldash/spotify.html`, cocher Web API, enregistrer.
 3. Copier le Client ID dans Opel Dash (panneau musique), puis « Se connecter à Spotify ».
 
+### Activer l'info trafic (une seule fois)
+1. https://my.tomtom.com/ : créer un compte gratuit, sans carte bancaire.
+2. https://my.tomtom.com/keys : copier « My first API key ».
+3. La coller dans Réglages › Alertes. Elle reste sur l'iPad, jamais dans ce dépôt.
+
 ### Limites connues
 - En arrière-plan (Waze en plein écran, par exemple), l'iPad met l'appli en pause : pas de vitesse ni de trajet compté.
-- Le guidage intégré ne connaît pas les bouchons (Valhalla, données OpenStreetMap).
+- Sans clé TomTom, le guidage intégré ne connaît pas les bouchons (Valhalla, données OpenStreetMap).
+- L'offre gratuite de TomTom compte 2 500 demandes d'incidents par mois : l'appli en fait une toutes les 2 minutes en route, et s'arrête à 2 400.
+- Capteurs de mouvement : l'iPad peut redemander l'accord à chaque ouverture de l'appli.
 
 ### Travailler dessus
 - `node --test "web-tests/*.test.mjs"` : tests de la logique.

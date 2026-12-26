@@ -119,28 +119,32 @@ export function sentence(step) {
 /** Ligne affichée sous la distance : ce qu'on lit sur les panneaux. */
 export const caption = (step) => step.road ?? (step.toward ? 'Direction ' + step.toward : step.text);
 
-const options = (avoidTolls) => ({ auto: { use_tolls: avoidTolls ? 0 : 0.5, use_highways: 1 } });
+const options = ({ tolls = false, highways = false, ferries = false } = {}) => ({
+  auto: { use_tolls: tolls ? 0 : 0.5, use_highways: highways ? 0 : 1, use_ferry: ferries ? 0 : 0.5 },
+});
 const at = (p, course) => ({
   lat: +p.lat.toFixed(6),
   lon: +p.lon.toFixed(6),
   ...(course === null || course === undefined ? {} : { heading: Math.round(course), heading_tolerance: 60 }),
 });
 
-export async function findRoute(from, to, { course = null, avoidTolls = false } = {}) {
+/** `avoid` : { tolls, highways, ferries }. `blocked` : points de routes barrées ou bouchées à contourner. */
+export async function findRoute(from, to, { course = null, avoid = {}, blocked = [] } = {}) {
   return readRoute(await askValhalla('route', {
     locations: [at(from, course), at(to)],
     costing: 'auto',
-    costing_options: options(avoidTolls),
+    costing_options: options(avoid),
     directions_options: { units: 'kilometers', language: 'fr-FR' },
+    ...(blocked.length ? { exclude_locations: blocked.slice(0, 40).map((p) => at(p)) } : {}),
   }, 15000));
 }
 
 /** Durée seule, pour les boutons Maison et Travail (sans les bouchons). */
-export async function travelTime(from, to, avoidTolls) {
+export async function travelTime(from, to, avoid) {
   const r = await askValhalla('route', {
     locations: [at(from), at(to)],
     costing: 'auto',
-    costing_options: options(avoidTolls),
+    costing_options: options(avoid),
     directions_options: { units: 'kilometers', directions_type: 'none' },
   });
   return r?.trip?.summary?.time ?? null;

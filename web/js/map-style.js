@@ -1,7 +1,18 @@
 // Dessin de la carte : tuiles libres OpenFreeMap (données OpenStreetMap, schéma OpenMapTiles), sans clé.
 // Claire le jour, bleu nuit la nuit, immeubles à leur vraie hauteur, panneaux de routes à la française.
 
+import { KINDS } from './alerts.js';
+import { outline } from './icons.js';
 import { FAMOUS, ORDER, SPOTS, spotColor, spotImage, spotImages } from './map-spots.js';
+
+/** Couleurs du trajet : [tracé, bord], le jour et la nuit. */
+export const ROUTE_TONES = {
+  blue: { title: 'Bleu', day: ['#2f7bff', '#1756d6'], night: ['#4aa2ff', '#1550cc'] },
+  cyan: { title: 'Cyan', day: ['#00a5e6', '#0073ad'], night: ['#38d3ff', '#0a7fb0'] },
+  violet: { title: 'Violet', day: ['#7c4dff', '#5426d1'], night: ['#a583ff', '#5a2fd6'] },
+  green: { title: 'Vert', day: ['#12a862', '#0a7643'], night: ['#45e39a', '#0c8a50'] },
+  pink: { title: 'Rose', day: ['#f0338a', '#b3165e'], night: ['#ff74b3', '#c01f6c'] },
+};
 
 const DAY = {
   land: '#e6eaf0', town: '#e2e6ed', grass: '#d3ead0', wood: '#c0dfbd', park: '#c6e6c1', sand: '#efe6d2', pitch: '#bfe0ba',
@@ -9,7 +20,7 @@ const DAY = {
   motorway: ['#ffb84d', '#e08a1e'], trunk: ['#ffd07a', '#e0a545'], primary: ['#ffffff', '#b9c1cd'],
   second: ['#ffffff', '#c5ccd7'], minor: ['#ffffff', '#cfd5de'], path: '#cdd3dc', rail: '#b4bcc9', tunnel: '#d6dbe3',
   build: ['#eef1f6', '#ffffff'], print: ['#d9dee7', '#c5ccd8'], text: '#2c3442', soft: '#5d6776', halo: '#ffffff', green: '#2f7a40', arrow: '#8b95a5',
-  route: ['#2f7bff', '#1756d6'], glow: '#2f7bff', road: null, sky: ['#a9cff2', '#e4eef8', '#e6eaf0'], light: 0.27,
+  road: null, sky: ['#a9cff2', '#e4eef8', '#e6eaf0'], light: 0.27,
 };
 const NIGHT = {
   land: '#0a0f18', town: '#0c121d', grass: '#0e241c', wood: '#0d2a1e', park: '#0f2f22', sand: '#17181c', pitch: '#123527',
@@ -18,7 +29,7 @@ const NIGHT = {
   second: ['#6480bb', '#1a2740'], minor: ['#475d8a', '#141d30'], path: '#263143', rail: '#26324a', tunnel: '#1c2740',
   build: ['#141d2d', '#30425f'], print: ['#172134', '#22304a'], text: '#dfe8f6', soft: '#93a4bf', halo: '#080c14', green: '#7fe0a8', arrow: '#a9bce0',
   calm: { motorway: '#a37a45', trunk: '#8f7349', primary: '#566890', second: '#43547a', minor: '#334262' },
-  route: ['#4aa2ff', '#1550cc'], glow: '#3f94ff', road: '#4f7fe0', sky: ['#05070d', '#152238', '#0a0f18'], light: 0.34,
+  road: '#4f7fe0', sky: ['#05070d', '#152238', '#0a0f18'], light: 0.34,
 };
 
 const TILES = 'https://tiles.openfreemap.org/';
@@ -47,8 +58,8 @@ export const roadColors = (night, calm) => ROADS.map(([id, , , color]) => {
 
 const EMPTY = { type: 'FeatureCollection', features: [] };
 
-export function mapStyle(night) {
-  const c = night ? NIGHT : DAY;
+export function mapStyle(night, tone = 'blue') {
+  const c = night ? NIGHT : DAY, way = ROUTE_TONES[tone][night ? 'night' : 'day'];
   const src = (layer, extra = {}) => ({ source: 'osm', 'source-layer': layer, ...extra });
   const fill = (id, layer, color, filter, extra) => ({ id, type: 'fill', ...src(layer, extra), ...(filter ? { filter } : {}), paint: { 'fill-color': color, 'fill-antialias': true } });
   const line = (id, filter, color, width, extra = {}, paint = {}, cap = 'round') => ({
@@ -71,6 +82,8 @@ export function mapStyle(night) {
       near: { type: 'geojson', data: EMPTY },
       turn: { type: 'geojson', data: EMPTY },
       goal: { type: 'geojson', data: EMPTY },
+      hazard: { type: 'geojson', data: EMPTY },
+      incidents: { type: 'geojson', data: EMPTY },
     },
     sky: {
       'sky-color': c.sky[0], 'horizon-color': c.sky[1], 'fog-color': c.sky[2],
@@ -110,10 +123,13 @@ export function mapStyle(night) {
 
       // Itinéraire sous les immeubles : il reste au sol, comme la route.
       ...['far', 'near'].flatMap((s) => [
-        { id: s + '-glow', type: 'line', source: s, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': c.glow, 'line-width': wide(22, 8), 'line-blur': wide(12, 4), 'line-opacity': night ? 0.34 : 0.2 } },
-        { id: s + '-casing', type: 'line', source: s, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': c.route[1], 'line-width': wide(8.6, 5) } },
-        { id: s + '-line', type: 'line', source: s, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': c.route[0], 'line-width': wide(6.6, 3.6) } },
+        { id: s + '-glow', type: 'line', source: s, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': way[0], 'line-width': wide(22, 8), 'line-blur': wide(12, 4), 'line-opacity': night ? 0.34 : 0.2 } },
+        { id: s + '-casing', type: 'line', source: s, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': way[1], 'line-width': wide(8.6, 5) } },
+        { id: s + '-line', type: 'line', source: s, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': way[0], 'line-width': wide(6.6, 3.6) } },
       ]),
+      // Partie du trajet qui bloque : rouge, ou orange si on passe quand même.
+      { id: 'hazard-glow', type: 'line', source: 'hazard', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': wide(20, 8), 'line-blur': wide(12, 5), 'line-opacity': night ? 0.55 : 0.35 } },
+      { id: 'hazard-line', type: 'line', source: 'hazard', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': wide(7.4, 4.2) } },
       { id: 'turn-line', type: 'line', source: 'turn', filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': wide(3.2, 2) } },
       { id: 'turn-head', type: 'symbol', source: 'turn', filter: ['has', 'bearing'], layout: { 'icon-image': 'head', 'icon-size': ['interpolate', ['exponential', 1.75], ['zoom'], 14, 0.28, 17, 0.95, 19, 2.4], 'icon-rotate': ['get', 'bearing'], 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true } },
 
@@ -151,11 +167,62 @@ export function mapStyle(night) {
       label('park-name', 'park', { 'text-field': NAME, 'text-size': 13.5 }, { 'text-color': c.green }, { minzoom: 11, filter: ['all', ['has', 'name'], inClass('national_park', 'nature_reserve', 'regional_park')] }),
       label('district', 'place', { 'text-field': NAME, 'text-size': 14, 'text-letter-spacing': 0.06 }, { 'text-color': c.soft }, { maxzoom: 15.5, filter: inClass('suburb', 'quarter', 'neighbourhood', 'hamlet') }),
       label('city', 'place', { 'text-field': NAME, 'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 6, 13, 13, 19] }, {}, { maxzoom: 15, filter: inClass('city', 'town', 'village') }),
+      {
+        id: 'incidents', type: 'symbol', source: 'incidents', minzoom: 11.5,
+        layout: { 'icon-image': ['concat', 'hazard-', ['get', 'kind']], 'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.62, 16, 1], 'icon-allow-overlap': ['step', ['zoom'], false, 14, true], 'icon-anchor': 'bottom', 'icon-padding': 2, 'symbol-sort-key': ['get', 'rank'] },
+      },
       { id: 'goal', type: 'symbol', source: 'goal', layout: { 'icon-image': 'goal', 'icon-anchor': 'bottom', 'icon-size': 0.62, 'icon-allow-overlap': true, 'icon-ignore-placement': true } },
       // Image vide : elle réserve la place autour de la prochaine manœuvre, aucun nom ne vient dessus.
       { id: 'turn-room', type: 'symbol', source: 'turn', filter: ['==', ['geometry-type'], 'Point'], layout: { 'icon-image': 'room', 'icon-allow-overlap': true } },
     ],
   };
+}
+
+/** Repère d'une perturbation : une bulle de couleur, posée sur la route par sa pointe. */
+function sign(c, { hue, icon }) {
+  const { solid, paths } = outline(icon);
+  c.shadowColor = 'rgba(0,0,0,.45)';
+  c.shadowBlur = 7;
+  c.shadowOffsetY = 2;
+  c.beginPath();
+  c.roundRect(4, 3, 36, 36, 12);
+  c.moveTo(16, 38);
+  c.lineTo(22, 47);
+  c.lineTo(28, 38);
+  c.fillStyle = '#ffffff';
+  c.fill();
+  c.shadowColor = 'transparent';
+  c.beginPath();
+  c.roundRect(6.4, 5.4, 31.2, 31.2, 9.8);
+  c.fillStyle = hue;
+  c.fill();
+  c.translate(22 - 10.8, 21 - 10.8);
+  c.scale(0.9, 0.9);
+  c.strokeStyle = c.fillStyle = '#ffffff';
+  c.lineWidth = 2.4;
+  c.lineCap = c.lineJoin = 'round';
+  for (const d of paths) {
+    if (solid) c.fill(new Path2D(d), 'evenodd'); else c.stroke(new Path2D(d));
+  }
+}
+
+/** Couches des lignes de circulation TomTom, glissées sous le trajet. */
+export function flowLayers(night) {
+  const speed = ['coalesce', ['get', 'relative_speed'], 1], shut = ['==', ['get', 'road_closure'], true];
+  const busy = ['any', shut, ['<', speed, 0.76]];
+  // Chaussée à double sens : la ligne se décale du côté où l'on roule.
+  const side = (at15) => ['interpolate', ['exponential', 1.75], ['zoom'], 11, 0.4, 15, ['case', ['==', ['get', 'part_of_two_way_road'], true], at15, 0], 19, ['case', ['==', ['get', 'part_of_two_way_road'], true], at15 * 9.4, 0]];
+  const base = { type: 'line', source: 'flow', 'source-layer': 'Traffic flow', minzoom: 10, layout: { 'line-cap': 'round', 'line-join': 'round' } };
+  return [
+    { ...base, id: 'flow-casing', filter: busy, paint: { 'line-color': night ? '#0a0f18' : '#ffffff', 'line-width': wide(4.6, 2.4), 'line-offset': side(1.9), 'line-opacity': 0.75 } },
+    {
+      ...base, id: 'flow-line', filter: busy,
+      paint: {
+        'line-color': ['case', shut, '#a10f2b', ['<', speed, 0.28], '#c3101d', ['<', speed, 0.54], '#ff3425', '#ff9a1f'],
+        'line-width': wide(3.1, 1.5), 'line-offset': side(1.9),
+      },
+    },
+  ];
 }
 
 /** Images dessinées ici : panneaux, flèche de sens unique, pointe de la manœuvre, arrivée. */
@@ -188,6 +255,7 @@ export function mapImages(map, night) {
   add('shield-green', shield('#0f8a4b', '#ffffff'), stretch);
   add('shield-blue', shield('#1f5fd0', '#ffffff'), stretch);
   spotImages(draw, add, night);
+  for (const [kind, k] of Object.entries(KINDS)) add('hazard-' + kind, draw(44, 52, (c) => sign(c, k)));
   add('room', draw(110, 84, () => {}));
   add('oneway', draw(26, 14, (c) => {
     c.strokeStyle = night ? NIGHT.arrow : DAY.arrow;

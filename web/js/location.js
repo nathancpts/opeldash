@@ -1,45 +1,19 @@
 // GPS de l'iPad : position, vitesse affichée et direction.
 import { Emitter } from './base.js';
 import { distance } from './geo.js';
-
-/**
- * Lisse la vitesse et décide si la voiture roule vraiment.
- * Il faut dépasser franchement l'allure d'un piéton pour « démarrer » et presque s'arrêter pour « s'arrêter » :
- * c'est ce qui supprime les 3 à 5 km/h fantômes à l'arrêt.
- */
-export class SpeedFilter {
-  speed = 0;
-  moving = false;
-  #slow = 0;
-  #fast = 0;
-
-  get kmh() { return this.moving ? Math.round(this.speed * 3.6) : 0; }
-
-  add(raw, accuracy = 10) {
-    const v = raw > 0 ? raw : 0;
-    this.speed = v < 0.3 || this.speed < 0.3 ? v : this.speed + (v - this.speed) * 0.65;
-    if (this.moving) {
-      this.#slow = this.speed < 0.9 ? this.#slow + 1 : 0;
-      if (this.#slow >= 2) this.moving = false;
-      return;
-    }
-    // Deux mesures de suite, ou une seule franchement rapide.
-    this.#fast = this.speed > 1.7 && accuracy < 60 ? this.#fast + 1 : 0;
-    if (this.#fast >= 2 || (this.speed > 3.5 && accuracy < 35)) {
-      this.moving = true;
-      this.#slow = 0;
-      this.#fast = 0;
-    }
-  }
-}
+import { SpeedFilter } from './speed.js';
 
 /** Une position fiable : { lat, lon, speed (m/s), course (degrés ou null), accuracy, altitude, time }. */
 export class LocationService extends Emitter {
   /** unknown, granted, denied, coarse (position approximative seulement). */
   access = 'unknown';
   fix = null;
-  /** Vitesse affichée. Reste à 0 à l'arrêt : le bruit du GPS n'est jamais affiché. */
+  /** Vitesse affichée, calculée plusieurs fois par seconde. Reste à 0 à l'arrêt : le bruit du GPS n'est jamais affiché. */
   kmh = 0;
+  /** Écart choisi dans les réglages, en %, pour coller au compteur de la voiture. 0 = vitesse réelle. */
+  adjust = 0;
+  /** good, fair (GPS imprécis), none. */
+  quality = 'none';
   moving = false;
   /** Plus de GPS alors que la voiture roulait (tunnel) : la vitesse affichée ne serait plus la bonne. */
   lost = false;
@@ -65,6 +39,7 @@ export class LocationService extends Emitter {
     this.#source = source;
     this.#filter = new SpeedFilter();
     this.fix = null;
+    this.quality = 'none';
     this.kmh = 0;
     this.moving = this.lost = false;
     this.start();
@@ -91,9 +66,30 @@ export class LocationService extends Emitter {
     this.start();
   }
 
+  /** Accéléromètre de l'iPad, sans la pesanteur. */
+  motion(x, y, z) { this.#filter.motion(x, y, z, Date.now()); }
+  turned() { this.#filter.turned(); }
+  /** Vrai quand l'accéléromètre complète le GPS. */
+  get sharp() { return !!this.#filter.forward.axis; }
+
+  /** Vitesse de l'instant, à appeler souvent. Prévient quand le nombre affiché change. */
+  live(now = Date.now()) {
+    if (this.lost) return;
+    const v = this.#filter.at(now) * 3.6 * (1 + this.adjust / 100);
+    // Le nombre ne danse pas entre 49 et 50 quand on roule entre les deux.
+    if (Math.abs(v - this.kmh) < 0.62 && !(v === 0 && this.kmh > 0)) return;
+    this.kmh = Math.round(v);
+    this.emit('speed', this.kmh);
+  }
+
   /** Appelé chaque seconde : signal perdu, ou GPS que l'iPad a endormi. */
   check(now = Date.now()) {
-    const gone = this.moving && (!this.fix || now - this.fix.time > 6000);
+    const age = this.fix ? now - this.fix.time : Infinity, quality = age > 4000 ? 'none' : this.fix.accuracy <= 25 ? 'good' : 'fair';
+    if (quality !== this.quality) {
+      this.quality = quality;
+      this.emit('change');
+    }
+    const gone = this.moving && age > 6000;
     if (gone !== this.lost) {
       this.lost = gone;
       this.emit('change');
@@ -150,13 +146,13 @@ export class LocationService extends Emitter {
       this.#blind = 0;
     }
 
-    this.#filter.add(raw ?? 0, c.accuracy);
+    this.#filter.add(raw ?? 0, c.accuracy, p.timestamp);
     const f = this.#filter;
     const course = Number.isFinite(c.heading) && c.heading >= 0 && f.moving && f.speed > 1.5 ? c.heading : null;
     if (course !== null) this.heading = course;
     this.moving = f.moving;
-    this.kmh = f.kmh;
     this.lost = false;
+    this.quality = c.accuracy <= 25 ? 'good' : 'fair';
     this.fix = {
       ...here,
       speed: f.moving ? f.speed : 0,
@@ -165,6 +161,7 @@ export class LocationService extends Emitter {
       altitude: Number.isFinite(c.altitude) ? c.altitude : null,
       time: p.timestamp,
     };
+    this.live(now);
     this.emit('fix', this.fix);
     this.emit('change');
   }

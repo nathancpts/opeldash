@@ -1,7 +1,10 @@
 // Cœur de l'appli : relie le GPS, la carte, le guidage, la musique et les réglages.
-import { Emitter, store } from './base.js';
-import { distance } from './geo.js';
+import { Alerts } from './alerts.js';
+import { Emitter, duration, store } from './base.js';
+import { CARDS } from './cards.js';
+import { Chime } from './chime.js';
 import { GAUGES } from './draw.js';
+import { distance } from './geo.js';
 import { LocationService } from './location.js';
 import { LyricsService } from './lyrics.js';
 import { CarMotion } from './motion.js';
@@ -12,32 +15,69 @@ import { FUELS, FuelService, LimitService, WeatherService } from './services.js'
 import { SpotifyService } from './spotify.js';
 import { PARIS, isNight, sunDay } from './sun.js';
 import { TiltService } from './tilt.js';
+import { RouteGrid, TrafficService, aheadOnRoad, delayAhead, placeOnRoute } from './traffic.js';
 import { TripMeter } from './trip.js';
 import { Voice } from './voice.js';
 
-/** Réglages : [valeur de départ, valeurs possibles]. Enregistrés dès qu'ils changent. */
+const YES = [true, [false, true]], NO = [false, [false, true]];
+/** Trois widgets au plus : au-delà, on ne lit plus la route. */
+export const MAX_WIDGETS = 3;
+
+/** Réglages : [valeur de départ, valeurs possibles ou vérification]. Enregistrés dès qu'ils changent. */
 const SETTINGS = {
+  // Conduite
+  warn: ['0', ['off', '0', '3', '5', '10']],
+  beep: NO,
+  adjust: ['0', ['0', '2', '3', '4', '5', '6']],
+  sensors: NO,
+  pause: YES,
+  // Carte
   view: ['3d', ['3d', '2d']],
+  north: NO,
+  zoom: ['normal', ['near', 'normal', 'far']],
+  relief: YES,
+  spots: ['all', ['all', 'main', 'none']],
+  route: ['blue', ['blue', 'cyan', 'violet', 'green', 'pink']],
+  // Trajet
   guidance: ['opel', ['opel', 'waze']],
-  look: ['auto', ['auto', 'day', 'night']],
-  gauge: ['arc', Object.keys(GAUGES)],
+  avoidTolls: NO,
+  avoidHighways: NO,
+  avoidFerries: NO,
+  voice: YES,
+  speech: ['normal', ['slow', 'normal', 'fast']],
   fuel: ['e10', Object.keys(FUELS)],
-  avoidTolls: [false, [false, true]],
-  voice: [true, [false, true]],
-  driver: ['', null],
+  // Alertes
+  flow: YES,
+  accidents: YES,
+  closures: YES,
+  jams: YES,
+  works: YES,
+  weather: YES,
+  reroute: YES,
+  alertVoice: YES,
+  // Affichage
+  look: ['auto', ['auto', 'day', 'night']],
+  size: ['normal', ['normal', 'large', 'huge']],
+  gauge: ['arc', Object.keys(GAUGES)],
+  liquid: YES,
+  dim: ['off', ['off', 'soft', 'deep']],
+  boot: ['full', ['full', 'short']],
+  widgets: [['trip', 'rain', 'fuel'], (v) => Array.isArray(v) && v.length <= MAX_WIDGETS && v.every((n) => n in CARDS)],
+  driver: ['', (v) => typeof v === 'string'],
 };
 
 export class Settings extends Emitter {
   constructor() {
     super();
     for (const [key, [first, all]] of Object.entries(SETTINGS)) {
+      const fits = Array.isArray(all) ? (v) => all.includes(v) : all;
       let value = store.get('set.' + key, first);
-      if (all ? !all.includes(value) : typeof value !== 'string') value = first;
+      if (!fits(value)) value = first;
       Object.defineProperty(this, key, {
         enumerable: true,
         get: () => value,
         set: (v) => {
-          if (v === value || (all && !all.includes(v))) return;
+          if (v === value || !fits(v)) return;
           value = v;
           store.set('set.' + key, v);
           this.emit('change', key);
@@ -46,6 +86,9 @@ export class Settings extends Emitter {
     }
   }
 }
+
+/** Débit de la voix. */
+const RATES = { slow: 0.88, normal: 1, fast: 1.14 };
 
 /** Dépassement, avec une petite marge pour que l'alerte ne clignote pas quand on roule pile à la limite. */
 export const isOver = (kmh, limit, was) => limit !== null && kmh > limit + (was ? 0 : 1);
@@ -57,7 +100,7 @@ class Eta extends Emitter {
   #last = {};
   #busy = false;
 
-  async update(from, places, avoidTolls) {
+  async update(from, places, avoid) {
     if (this.#busy) return;
     for (const slot of Object.keys(SLOTS)) {
       const to = places[slot], l = this.#last[slot];
@@ -71,7 +114,7 @@ class Eta extends Emitter {
       }
       this.#last[slot] = { from: { lat: from.lat, lon: from.lon }, to, time: Date.now() };
       this.#busy = true;
-      this[slot] = await travelTime(from, to, avoidTolls).catch(() => this[slot]);
+      this[slot] = await travelTime(from, to, avoid).catch(() => this[slot]);
       this.#busy = false;
       this.emit('change');
       return;
@@ -92,6 +135,9 @@ export class Model extends Emitter {
   eta = new Eta();
   voice = new Voice();
   nav = new Navigator(this.voice);
+  traffic = new TrafficService();
+  alerts = new Alerts(this.voice);
+  chime = new Chime();
   spotify = new SpotifyService();
   lyrics = new LyricsService();
 
@@ -99,6 +145,8 @@ export class Model extends Emitter {
   night = true;
   sun = sunDay(PARIS);
   over = false;
+  /** Perturbations sur le trajet (ou droit devant s'il n'y en a pas), avec `start` et `end` en mètres. */
+  hazards = [];
   /** Cartes de données ouvertes, panneau musique ouvert, carte qui suit la voiture. */
   cards = false;
   music = false;
@@ -116,6 +164,9 @@ export class Model extends Emitter {
   #timer = 0;
   #quiet = 0;
   #sunDay = '';
+  #grid = null;
+  #avoided = new Set();
+  #cardsUntil = 0;
 
   constructor() {
     super();
@@ -126,7 +177,10 @@ export class Model extends Emitter {
       this.car.move({ lat: p.lat, lon: p.lon, speed: 0, course: p.course ?? null, accuracy: 30, altitude: null, time: Date.now() });
     }
     const touch = () => this.touch();
-    this.gps.on('fix', (f) => this.#moveTo(f)).on('change access', touch);
+    this.gps.on('fix', (f) => this.#moveTo(f)).on('change access', touch).on('speed', () => {
+      this.#judge();
+      touch();
+    });
     this.gps.on('rough', (c) => {
       this.#rough = c;
       this.car.move({ ...c, speed: 0, course: null, accuracy: 900, altitude: null, time: Date.now() });
@@ -136,15 +190,34 @@ export class Model extends Emitter {
     this.fuel.on('change', touch);
     this.places.on('change', touch);
     this.eta.on('change', touch);
-    this.nav.on('change progress', touch).on('route', (r) => this.emit('route', r));
+    this.nav.on('change progress', touch).on('route', (r) => this.#newRoute(r));
     this.nav.on('change', () => {
-      if (!this.nav.route) this.emit('route', null);
+      if (!this.nav.route) this.#newRoute(null);
     });
+    this.traffic.on('change', () => {
+      this.#place();
+      this.emit('traffic');
+      touch();
+    });
+    this.alerts.on('change', touch);
+    this.tilt.feed = (x, y, z) => this.gps.motion(x, y, z);
     this.spotify.on('track', () => this.lyrics.load(this.spotify.demo ? null : this.spotify.track)).on('link track state', touch);
     this.spotify.on('say', (t) => this.say(t));
     this.lyrics.on('change', touch);
     this.settings.on('change', (key) => this.#changed(key));
+    this.gps.adjust = +this.settings.adjust;
+    this.voice.rate = RATES[this.settings.speech];
     this.#light();
+  }
+
+  get avoid() { return { tolls: this.settings.avoidTolls, highways: this.settings.avoidHighways, ferries: this.settings.avoidFerries }; }
+
+  /** Heure d'arrivée réelle : temps de route et bouchons devant. */
+  get arrival() {
+    const p = this.nav.progress;
+    if (!p) return null;
+    const delay = delayAhead(this.hazards, p.along);
+    return { seconds: p.seconds + delay, delay };
   }
 
   /** Position actuelle, sinon la dernière connue. */
@@ -159,7 +232,10 @@ export class Model extends Emitter {
     addEventListener('pointerdown', () => {
       this.#touched = Date.now();
       this.voice.unlock();
+      this.chime.unlock();
+      if (this.settings.sensors) this.tilt.ask();
     }, { passive: true });
+    screen.orientation?.addEventListener?.('change', () => this.gps.turned());
     document.addEventListener('visibilitychange', () => (document.hidden ? this.#pause() : this.resume()));
     addEventListener('pagehide', () => this.#pause());
     const back = Navigator.pending();
@@ -168,7 +244,7 @@ export class Model extends Emitter {
       const go = (f) => {
         if (go.done || !f) return;
         go.done = true;
-        this.nav.avoidTolls = this.settings.avoidTolls;
+        this.nav.avoid = this.avoid;
         this.nav.speaks = this.settings.voice;
         this.nav.start(back, f);
       };
@@ -181,7 +257,7 @@ export class Model extends Emitter {
     this.#touched = Date.now();
     if (!this.demo) this.gps.restart();
     this.spotify.returned();
-    if (this.cards) this.tilt.start();
+    this.tilt.start();
     clearInterval(this.#timer);
     this.#timer = setInterval(() => this.#tick(), 1000);
     this.#tick();
@@ -201,8 +277,11 @@ export class Model extends Emitter {
     if (this.gps.fix) {
       this.weather.update(this.here);
       this.fuel.update(this.here, this.settings.fuel);
-      if (!this.nav.active && !this.demo) this.eta.update(this.here, this.places, this.settings.avoidTolls);
+      if (!this.nav.active && !this.demo) this.eta.update(this.here, this.places, this.avoid);
+      if (!this.demo) this.traffic.update(this.here, { line: this.nav.route?.line, along: this.nav.progress?.along ?? 0, moving: this.gps.moving });
     }
+    this.#warn();
+    if (this.cards && this.time > this.#cardsUntil) this.toggleCards(false);
     this.spotify.tick(this.music);
     this.#awake();
     this.touch();
@@ -248,8 +327,8 @@ export class Model extends Emitter {
     this.#keep(fix);
     this.trip.add(fix, gps.moving);
     this.limits.update(fix, gps.moving);
-    this.over = isOver(gps.kmh, this.limits.limit, this.over);
-    nav.avoidTolls = settings.avoidTolls;
+    this.#judge();
+    nav.avoid = this.avoid;
     nav.speaks = settings.voice;
     nav.update(fix);
     const m = nav.snapped(fix);
@@ -263,7 +342,76 @@ export class Model extends Emitter {
     store.set('last', { lat: +fix.lat.toFixed(6), lon: +fix.lon.toFixed(6), course: this.gps.heading });
   }
 
+  /** Dépasse-t-on la limite, avec la marge choisie ? */
+  #judge() {
+    const { warn, beep } = this.settings, { limit } = this.limits, before = this.over;
+    this.over = warn !== 'off' && isOver(this.gps.kmh, limit === null ? null : limit + +warn, before);
+    if (this.over && !before && beep) this.chime.play();
+  }
+
+  // -------------------------------------------------------------- Perturbations
+
+  #newRoute(route) {
+    this.#grid = route ? new RouteGrid(route.line) : null;
+    this.alerts.reset();
+    this.#place();
+    this.emit('route', route);
+    if (route && !this.demo) this.traffic.update(this.here, { line: route.line, along: this.nav.progress?.along ?? 0, rush: true });
+  }
+
+  #place() {
+    const { incidents } = this.traffic, { route } = this.nav;
+    if (this.demo) this.hazards = this.demo.hazards;
+    else if (route) this.hazards = placeOnRoute(incidents, route.line, this.#grid);
+    else this.hazards = aheadOnRoad(incidents, this.here, this.gps.moving ? this.gps.heading : null, this.limits.road);
+    this.emit('hazards', this.hazards);
+    if (!this.demo) this.#bypass();
+  }
+
+  /** Route barrée sur le trajet : on en cherche une autre tout de suite. */
+  async #bypass() {
+    if (!this.settings.reroute || !this.nav.route) return;
+    const along = this.nav.progress?.along ?? 0;
+    const shut = this.hazards.find((h) => h.kind === 'closed' && h.start > along + 40 && !this.#avoided.has(h.id));
+    if (!shut) return;
+    this.#avoided.add(shut.id);
+    const { ok } = await this.nav.detour(this.#points(shut));
+    if (ok) this.alerts.show('closed', 'Route barrée évitée', shut.road ?? shut.from ?? '', { seconds: 9, say: 'Route barrée devant. Nouvel itinéraire.', key: shut.id });
+  }
+
+  #points(h) {
+    const { line } = this.nav.route, a = h.start, b = Math.max(h.end, h.start + 1);
+    return [0.2, 0.5, 0.8].map((t) => line.position(a + (b - a) * t));
+  }
+
+  /** « Éviter » : on ne change de route que si elle fait vraiment gagner du temps. */
+  async dodge(h) {
+    const now = this.arrival;
+    if (!h || !now) return;
+    this.alerts.dismiss();
+    const better = (route) => {
+      const other = route.time + delayAhead(placeOnRoute(this.traffic.incidents, route.line), 0);
+      return h.kind === 'closed' || other < now.seconds - 45 ? now.seconds - other : null;
+    };
+    const { ok, gain } = await this.nav.detour(this.#points(h), better);
+    if (ok) this.say(gain > 50 ? `Nouvel itinéraire : ${duration(gain)} de gagnées` : 'Nouvel itinéraire');
+    else this.say('Pas mieux ailleurs : reste sur ta route');
+  }
+
+  #warn() {
+    const { settings: s, nav, gps, time } = this;
+    if (!nav.route && !this.demo) this.#place();
+    this.alerts.update({
+      now: time, along: nav.progress?.along ?? 0, speed: gps.lost ? 0 : gps.kmh / 3.6, hazards: this.hazards,
+      weather: this.demo ? null : this.weather.now, driven: this.trip.seconds, allow: (family) => s[family] !== false, speaks: s.alertVoice,
+    });
+  }
+
   #changed(key) {
+    if (key === 'adjust') this.gps.adjust = +this.settings.adjust;
+    if (key === 'speech') this.voice.rate = RATES[this.settings.speech];
+    if (key === 'sensors' && this.settings.sensors) this.tilt.ask();
+    if (key === 'warn') this.#judge();
     if (key === 'look') this.#light();
     if (key === 'fuel') this.fuel.update(this.here, this.settings.fuel);
     if (key === 'voice' && !this.settings.voice) this.voice.stop();
@@ -285,7 +433,8 @@ export class Model extends Emitter {
   /** Guidage dans Opel Dash : la carte porte le tracé. */
   guide(place) {
     this.wazeTrip = null;
-    this.nav.avoidTolls = this.settings.avoidTolls;
+    this.#avoided.clear();
+    this.nav.avoid = this.avoid;
     this.nav.speaks = this.settings.voice;
     this.nav.start(place, this.gps.fix);
     this.emit('recenter');
@@ -314,14 +463,14 @@ export class Model extends Emitter {
     this.touch();
   }
 
+  /** Les widgets s'ouvrent d'un toucher sur la vitesse et se referment tout seuls au bout de 15 secondes. */
   toggleCards(on = !this.cards) {
     this.cards = on;
+    this.#cardsUntil = Date.now() + 15000;
+    this.tilt.watched = on && this.settings.widgets.includes('tilt');
     if (on) {
-      this.tilt.ask();
-      this.tilt.start();
+      if (this.tilt.watched) this.tilt.ask();
       this.fuel.update(this.here, this.settings.fuel);
-    } else {
-      this.tilt.stop();
     }
     this.touch();
   }

@@ -30,7 +30,30 @@ const map = new ReliefMap($('relief'), model.car, new Puck($('pucks')), follow);
 const home = new Home($('home'), model, map);
 const sheets = new Sheets($('sheets'), model, updates);
 
+// Verre liquide : dessiné avec la carte. Sans carte (fenêtre étroite) ou si la puce ne suit pas, la feuille de style prend le relais.
+const { liquid } = map;
+const glass = () => document.body.classList.toggle('liquid', liquid.working && map.drawn && !home.narrow);
+liquid.source = () => (home.narrow ? [] : home.panes);
+liquid.on = model.settings.liquid;
+liquid.onChange = glass;
+map.onDrawn = () => {
+  home.credits();
+  glass();
+};
+
+/** Réglages qui changent la carte ou l'écran. */
+function apply(key) {
+  const s = model.settings;
+  map.taste = { north: s.north, zoom: s.zoom, relief: s.relief, spots: s.spots, tone: s.route };
+  map.flow = s.flow && !model.demo ? model.traffic.tiles : null;
+  liquid.on = s.liquid;
+  document.body.dataset.dim = s.dim;
+  if (key === 'size' || key === 'widgets') home.layout();
+}
+model.settings.on('change', apply);
+
 function light(night) {
+  liquid.day = !night;
   document.body.classList.toggle('night', night);
   document.body.classList.toggle('day', !night);
   document.querySelector('meta[name="theme-color"]').content = night ? '#06080c' : '#eef1f5';
@@ -45,22 +68,33 @@ model.on('refresh', () => {
     queued = false;
     home.refresh();
     map.flat = model.settings.view === '2d';
-    map.anchor = model.cards ? 0.48 : 0.6;
+    // Vue de dessus avec le nord en haut : la route peut aller partout, la voiture reste au centre.
+    map.anchor = model.settings.north ? 0.5 : model.cards || document.body.classList.contains('stacked') ? 0.5 : 0.6;
+    if (model.gps.heading !== null) liquid.light = 300 + Math.sin((model.gps.heading * Math.PI) / 180) * 46;
     map.step = model.nav.progress?.step ?? null;
   });
 });
 model.on('light', light);
 model.on('recenter', () => map.follow());
 model.on('route', (r) => { map.route = r; });
+model.on('hazards', (list) => { map.hazards = model.nav.route ? list : []; });
+const incidents = () => {
+  const { line } = model.nav.route ?? {};
+  map.incidents = model.demo ? (line ? model.demo.hazards.map((h) => ({ ...h, points: [line.position((h.start + h.end) / 2)] })) : []) : model.traffic.incidents;
+  apply('traffic');
+};
+model.on('traffic', incidents);
 
 let stopDemo = null;
 model.on('startDemo', () => {
   stopDemo?.();
   stopDemo = startDemo(model);
+  incidents();
 });
 model.on('stopDemo', () => {
   stopDemo?.();
   stopDemo = null;
+  incidents();
 });
 
 // Spotify ouvert depuis le panneau musique : l'appli d'abord, son site sinon.
@@ -104,8 +138,10 @@ let last = 0;
 function frame(ms) {
   const now = ms / 1000, dt = Math.min(0.1, Math.max(0, now - last));
   last = now;
+  model.gps.live();
   model.car.step(performance.now() / 1000);
   map.tick(performance.now() / 1000, dt);
+  liquid.tick();
   home.frame(dt);
   requestAnimationFrame(frame);
 }
@@ -117,10 +153,12 @@ addEventListener('resize', () => {
     // Le clavier rétrécit la page sans changer l'écran : rien à redessiner.
     if (document.activeElement?.tagName === 'INPUT' && innerWidth === home.size?.w) return;
     home.layout();
+    glass();
   });
 });
 
 async function start() {
+  apply();
   light(model.night);
   home.layout();
   requestAnimationFrame(frame);
@@ -147,7 +185,7 @@ async function start() {
       })) || model.settings.driver;
       store.set('welcomed', true);
     } else {
-      playBoot(boot, { night: model.night, name: model.settings.driver, landing, quick: updated || recent || params.has('vite') });
+      playBoot(boot, { night: model.night, name: model.settings.driver, landing, quick: updated || recent || model.settings.boot === 'short' || params.has('vite') });
       if (updated) model.say('Opel Dash est à jour');
     }
   }

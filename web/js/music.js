@@ -61,8 +61,8 @@ export class MusicPanel {
     const t = spotify.track, $ = (s) => this.el.querySelector(s);
     this.#once('title', t?.title ?? 'Rien en lecture', (v) => { $('.names .wide').textContent = v; });
     this.#once('artist', t?.artist ?? 'Choisis dans la bibliothèque', (v) => { $('.names p').textContent = v; });
-    this.#once('art', t?.art ?? '', (v) => { $('.head .art').innerHTML = artwork(v, 30); });
-    this.#once('play', spotify.playing, (v) => { $('.main').innerHTML = icon(v ? 'pause' : 'play', 27); });
+    this.#once('art', t?.art ?? '', (v) => { $('.head .art').innerHTML = artwork(v, '3.6rem'); });
+    this.#once('play', spotify.playing, (v) => { $('.main').innerHTML = icon(v ? 'pause' : 'play', '3.2rem'); });
     this.song();
   }
 
@@ -106,10 +106,10 @@ export class MusicPanel {
 
   #player() {
     return `<div class="head"><div class="art"></div><div class="names"><b class="wide"></b><p class="cut"></p></div>
-      <button class="close" data-do="music" aria-label="Fermer la musique">${icon('x', 20, 3)}</button></div>
+      <button class="close" data-do="music" aria-label="Fermer la musique">${icon('x', '2.3rem', 2.9)}</button></div>
       <div class="progress"><div class="bar"><i></i></div><div class="times"><span></span><span></span></div></div>
-      <div class="transport"><button data-do="previous" aria-label="Titre précédent">${icon('previous', 28)}</button>
-      <button class="main" data-do="play" aria-label="Lecture"></button><button data-do="next" aria-label="Titre suivant">${icon('next', 28)}</button></div>
+      <div class="transport"><button data-do="previous" aria-label="Titre précédent">${icon('previous', '3.3rem')}</button>
+      <button class="main" data-do="play" aria-label="Lecture"></button><button data-do="next" aria-label="Titre suivant">${icon('next', '3.3rem')}</button></div>
       <div class="tabs"><button data-tab="lyrics">Paroles</button><button data-tab="library">Bibliothèque</button></div>
       <div class="panel" style="display:contents"></div>`;
   }
@@ -121,7 +121,7 @@ export class MusicPanel {
       this.#words();
       return;
     }
-    this.el.querySelector('.panel').innerHTML = `<div class="library"><label class="field">${icon('search', 20, 2.6)}<input type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Titre, artiste, album…" value="${safe(this.#query)}"></label>
+    this.el.querySelector('.panel').innerHTML = `<div class="library"><label class="field">${icon('search', '2.3rem', 2.6)}<input type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Titre, artiste, album…" value="${safe(this.#query)}"></label>
       <div class="tabs">${Object.entries(SHELVES).map(([k, v]) => `<button data-shelf="${k}">${v}</button>`).join('')}</div><div class="list"></div></div>`;
     this.#list();
   }
@@ -131,7 +131,7 @@ export class MusicPanel {
     const { lines, loading } = this.model.lyrics, box = this.el.querySelector('.panel');
     this.#line = -1;
     if (!lines.length) {
-      box.innerHTML = `<div class="empty">${icon(loading ? 'loader-circle' : 'message-square-quote', 32, 2).replace('class="', loading ? 'class="spin ' : 'class="')}<span>${loading ? 'Recherche des paroles…' : this.model.spotify.track ? 'Pas de paroles pour ce titre' : 'Lance un titre : les paroles s’affichent ici'}</span></div>`;
+      box.innerHTML = `<div class="empty">${icon(loading ? 'loader-circle' : 'message-square-quote', '3.8rem', 2).replace('class="', loading ? 'class="spin ' : 'class="')}<span>${loading ? 'Recherche des paroles…' : this.model.spotify.track ? 'Pas de paroles pour ce titre' : 'Lance un titre : les paroles s’affichent ici'}</span></div>`;
       return;
     }
     box.innerHTML = `<div class="lyrics"><div class="pad"></div>${lines.map((l) => `<p>${safe(l.text) || '♪'}</p>`).join('')}<div class="pad"></div></div>`;
@@ -156,7 +156,7 @@ export class MusicPanel {
     this.items = items;
     list.scrollTop = 0;
     list.innerHTML = items?.length
-      ? items.map((i, n) => `<button class="item ${i.kind}" data-item="${n}"><div class="art">${artwork(i.art, 24, i.kind === 'liked' ? 'heart' : 'music')}</div><div><b class="cut">${safe(i.title)}</b><span class="cut">${safe(i.subtitle)}</span></div></button>`).join('')
+      ? items.map((i, n) => `<button class="item ${i.kind}" data-item="${n}"><div class="art">${artwork(i.art, '2.8rem', i.kind === 'liked' ? 'heart' : 'music')}</div><div><b class="cut">${safe(i.title)}</b><span class="cut">${safe(i.subtitle)}</span></div></button>`).join('')
       : `<div class="empty">${items ? (text ? 'Aucun résultat' : 'Rien ici pour l’instant') : 'Spotify ne répond pas, réessaie dans un instant'}</div>`;
   }
 
@@ -190,12 +190,12 @@ export class MusicPanel {
   // -------------------------------------------------------------- Liaison du compte, une seule fois
 
   #setup(link) {
-    const head = `<div class="head"><div class="logo">${icon('music', 26, 2.8)}</div><b class="wide" style="flex:1">Spotify</b><button class="close" data-do="music" aria-label="Fermer la musique">${icon('x', 20, 3)}</button></div>`;
+    const head = `<div class="head"><div class="logo">${icon('music', '2.9rem', 2.8)}</div><b class="wide" style="flex:1">Spotify</b><button class="close" data-do="music" aria-label="Fermer la musique">${icon('x', '2.3rem', 2.9)}</button></div>`;
     if (link === 'signedOut') {
       return `<div class="setup">${head}<p>Ta clé est enregistrée. Connecte ton compte : la page de Spotify s’ouvre, tu acceptes, et c’est fini.</p>
         <a class="main-button" data-login target="_blank" rel="opener">Se connecter à Spotify</a>
         <div class="waiting" hidden style="display:grid;gap:12px"><p>Spotify t’a donné un code à copier ? Colle-le ici.</p>
-        <div class="duo"><input name="code" placeholder="Code" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button data-act="pasteCode" aria-label="Coller">${icon('clipboard-paste', 22)}</button></div>
+        <div class="duo"><input name="code" placeholder="Code" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button data-act="pasteCode" aria-label="Coller">${icon('clipboard-paste', '2.5rem')}</button></div>
         <button class="main-button ink" data-act="code">Valider le code</button></div>
         <button class="plain" data-act="change">Changer de clé</button></div>`;
     }
@@ -203,7 +203,7 @@ export class MusicPanel {
       <ol><li><div>Ouvre <b>developer.spotify.com/dashboard</b> et clique sur « Create app ».</div></li>
       <li><div>Dans « Redirect URIs », mets exactement :<code>${redirectUri()}</code></div></li>
       <li><div>Coche « Web API », enregistre, puis copie le « Client ID » ici :</div></li></ol>
-      <div class="duo"><input name="client" placeholder="Client ID" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button data-act="pasteClient" aria-label="Coller">${icon('clipboard-paste', 22)}</button></div>
+      <div class="duo"><input name="client" placeholder="Client ID" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button data-act="pasteClient" aria-label="Coller">${icon('clipboard-paste', '2.5rem')}</button></div>
       <button class="main-button" data-act="save" disabled>Enregistrer la clé</button>
       <button class="plain" data-act="copy">Copier l’adresse de retour</button></div>`;
   }

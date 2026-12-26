@@ -82,9 +82,16 @@ const WORDS = [
   'Le défilement suit la musique', 'Et reste lisible d’un coup d’œil', 'Encore un pont, encore un quai',
 ];
 
+/** Perturbations inventées, posées sur le trajet de démonstration. */
+const HAZARDS = [
+  { id: 'demo-jam', kind: 'jam', level: 3, words: [], road: null, from: 'avenue Montaigne', to: '', length: 330, delay: 180, start: 640, end: 900 },
+  { id: 'demo-accident', kind: 'accident', level: 0, words: ['Une voie fermée'], road: null, from: 'quai Branly', to: '', length: 160, delay: 0, start: 1590, end: 1720 },
+  { id: 'demo-works', kind: 'works', level: 0, words: ['Travaux'], road: null, from: 'quai Jacques Chirac', to: '', length: 150, delay: 0, start: 1960, end: 2080 },
+];
+
 /** Lance la démonstration ; `stop()` rend tout comme avant. */
 export function startDemo(model) {
-  const route = demoRoute(), before = { trip: model.trip, map: model.settings.map };
+  const route = demoRoute(), before = { trip: model.trip };
   const linked = model.spotify.link === 'connected' && !!model.spotify.track;
   let over = false;
   const stop = () => {
@@ -101,7 +108,7 @@ export function startDemo(model) {
     model.car.move({ ...model.here, speed: 0, course: null, accuracy: 5, altitude: null, time: Date.now() });
     model.emit('recenter');
   };
-  model.demo = true;
+  model.demo = { hazards: HAZARDS };
   model.trip = new TripMeter({ keep: false });
   model.limits.reset();
   model.gps.use(new SimulatedDrive(route.line, { onEnd: stop }));

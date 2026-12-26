@@ -18,7 +18,8 @@ export class Navigator extends Emitter {
   /** { step, next, distance, remaining, seconds, along, fraction } */
   progress = null;
 
-  avoidTolls = false;
+  /** { tolls, highways, ferries } */
+  avoid = {};
   speaks = true;
 
   #voice;
@@ -29,6 +30,7 @@ export class Navigator extends Emitter {
   #said = new Set();
   #off = 0;
   #fix = null;
+  #blocked = [];
 
   constructor(voice, { keep = true, find = findRoute } = {}) {
     super();
@@ -72,8 +74,30 @@ export class Navigator extends Emitter {
     this.destination = this.route = this.progress = null;
     this.#said.clear();
     this.#off = 0;
+    this.#blocked = [];
     if (this.#keep) store.remove('going');
     this.#set('idle');
+  }
+
+  /**
+   * Cherche un autre chemin qui évite ces points. `judge(route)` rend le temps gagné, ou null si la route actuelle reste la meilleure.
+   * Rend { ok, gain }.
+   */
+  async detour(points, judge = () => 0) {
+    if (this.phase !== 'guiding' || !this.#fix || this.#busy) return { ok: false };
+    const turn = ++this.#turn, fix = this.#fix, blocked = [...this.#blocked, ...points];
+    this.#busy = true;
+    let route = null;
+    try {
+      route = await this.#find(fix, this.destination, { course: fix.speed > 2 ? fix.course : null, avoid: this.avoid, blocked });
+    } catch { /* pas de réponse : on garde la route actuelle */ }
+    if (turn !== this.#turn) return { ok: false };
+    this.#busy = false;
+    const gain = route ? judge(route) : null;
+    if (gain === null) return { ok: false };
+    this.#blocked = blocked;
+    this.#install(route, true);
+    return { ok: true, gain };
   }
 
   /** Position de la voiture recollée à la route, pour la carte. */
@@ -126,6 +150,8 @@ export class Navigator extends Emitter {
       remaining,
       seconds: (time * remaining) / Math.max(1, line.length),
       along,
+      /** Longueur entre la manœuvre précédente et celle-ci, pour la barre d'approche. */
+      leg: Math.max(1, step.at - (steps[i - 1]?.at ?? 0)),
       fraction: along / Math.max(1, line.length),
     };
   }
@@ -136,7 +162,7 @@ export class Navigator extends Emitter {
     if (again) this.#say('Recalcul');
     let route = null, offline = false;
     try {
-      route = await this.#find(fix, this.destination, { course: fix.speed > 2 ? fix.course : null, avoidTolls: this.avoidTolls });
+      route = await this.#find(fix, this.destination, { course: fix.speed > 2 ? fix.course : null, avoid: this.avoid, blocked: this.#blocked });
     } catch (e) {
       offline = !(e?.status >= 400 && e.status < 500);
     }
