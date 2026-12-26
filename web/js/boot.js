@@ -22,7 +22,7 @@ const along = (u) => {
 export async function playBoot(root, { night, name, date = '', enter, quick = false }) {
   const still = calm(), lines = `img/road-${night ? 'night' : 'day'}.webp`;
   await Promise.race([Promise.all([image('img/road.webp'), quick ? null : image(lines), document.fonts?.ready]), wait(1600)]);
-  const W = innerWidth, H = innerHeight, S = Math.min(W * 0.8, H * (quick ? 0.4 : 0.66), quick ? 340 : 620), x0 = (W - S) / 2, y0 = H * (quick ? 0.5 : 0.455) - S / 2, k = S / 1000;
+  const W = innerWidth, H = root.offsetHeight || innerHeight, S = Math.min(W * 0.8, H * (quick ? 0.4 : 0.66), quick ? 340 : 620), x0 = (W - S) / 2, y0 = H * (quick ? 0.5 : 0.455) - S / 2, k = S / 1000;
   // Une fenêtre qui avance sur une image immobile, à l'intérieur d'une zone fixe : la route se dévoile sans jamais bouger.
   const window_ = (top, height) => `<div class="zone" style="left:${-0.1 * S}px;top:${top * k}px;width:${1.2 * S}px;height:${height * k}px"><div class="wipe"><div class="full"><img src="${lines}" alt="" style="left:${0.1 * S}px;top:${-top * k}px;width:${S}px;height:${S}px"></div></div><i class="front" style="height:${S * 0.2}px"></i></div>`;
   root.className = night ? 'dark' : 'light';

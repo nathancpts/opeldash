@@ -42,7 +42,7 @@ const SETTINGS = {
   relief: YES,
   spots: ['all', ['all', 'main', 'none']],
   route: ['blue', ['blue', 'cyan', 'violet', 'green', 'pink']],
-  marker: ['car', ['car', 'arrow']],
+  marker: ['arrow', ['car', 'arrow']],
   paint: ['white', Object.keys(PAINTS)],
   // Trajet
   guidance: ['opel', ['opel', 'waze']],

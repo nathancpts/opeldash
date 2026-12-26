@@ -31,11 +31,13 @@ body.day {
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+/* `--lack` : ce que l'iPad oublie en bas de l'écran. La page est allongée d'autant. */
+html { position: relative; height: calc(100% + var(--lack, 0px)); overflow: hidden; overscroll-behavior: none; }
+body { overflow: hidden; overscroll-behavior: none; }
 html { background: #0a0f18; }
 html:has(body.day) { background: #e6eaf0; }
 body {
-  position: fixed; inset: 0; color: rgb(var(--ink)); background: var(--ground);
+  position: absolute; inset: 0; color: rgb(var(--ink)); background: var(--ground);
   font: 500 1.7rem/1.25 Geist, -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-text-size-adjust: 100%;
 }
@@ -73,7 +75,7 @@ i { font-style: normal; }
 .liquid #home .speed.over { box-shadow: inset 0 0 6rem rgb(255 59 48 / .22), inset 0 0 0 .2rem rgb(255 90 80 / .55); }
 
 /* Écran plus sombre la nuit. */
-body.night::after { content: ""; position: fixed; inset: 0; z-index: 9; pointer-events: none; background: #000; opacity: 0; transition: opacity .6s; }
+body.night::after { content: ""; position: absolute; inset: 0; z-index: 9; pointer-events: none; background: #000; opacity: 0; transition: opacity .6s; }
 body.night[data-dim="soft"]::after { opacity: .28; }
 body.night[data-dim="deep"]::after { opacity: .5; }
 
@@ -84,6 +86,9 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 
 /* ------------------------------------------------------------ Carte */
 #app, #map, .layer { position: absolute; inset: 0; overflow: hidden; }
+/* La carte va jusqu'en bas ; les boutons et les feuilles restent là où l'iPad les montre à coup sûr. */
+#map { isolation: isolate; }
+.lacking { --bottom: 1rem; }
 #map { background: var(--ground); transition: background .6s; }
 .cover { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 12% 12%; background: var(--ground); color: var(--soft); font-size: 1.9rem; text-align: center; transition: opacity .7s; pointer-events: none; }
 .cover.off { opacity: 0; }
@@ -120,7 +125,7 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ------------------------------------------------------------ Haut de l'écran */
-#home { isolation: isolate; position: absolute; inset: 0; padding: var(--top) var(--m) var(--bottom); display: flex; flex-direction: column; pointer-events: none; transition: opacity .5s; }
+#home { isolation: isolate; position: absolute; inset: 0 0 var(--lack, 0px); padding: var(--top) var(--m) var(--bottom); display: flex; flex-direction: column; pointer-events: none; transition: opacity .5s; }
 #home > *, .top > *, .mapbar > * { pointer-events: auto; }
 .top, .mapbar, .notes, .space, .dock { pointer-events: none !important; }
 .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 1.4rem; }
@@ -473,11 +478,9 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .typing .music { bottom: calc(var(--keys) + 1.4rem) !important; }
 .typing .music .mini { display: none; }
 .typing .music .panel { margin-top: 1rem; }
-/* L'iPad garde la page trop courte : la bande du bas se fond dans la carte au lieu de faire un trait noir. */
-.short #map::before { content: ""; position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: 9rem; pointer-events: none; background: linear-gradient(transparent, var(--ground)); }
 
 /* ------------------------------------------------------------ Feuilles : destination, essence, réglages */
-#sheets { position: absolute; inset: 0; pointer-events: none; }
+#sheets { position: absolute; inset: 0 0 var(--lack, 0px); pointer-events: none; }
 .scrim { position: absolute; inset: 0; background: rgb(4 6 10 / .46); pointer-events: auto; animation: appear .3s; }
 .sheet { position: absolute; left: 0; right: 0; margin: 0 auto; top: calc(var(--top) + .4rem); width: min(74rem, calc(100% - 2.8rem)); max-height: calc(100% - var(--top) - var(--bottom) - 1.4rem); border-radius: 4.4rem; background: linear-gradient(180deg, var(--sheen), transparent 14rem), var(--sheet); display: flex; flex-direction: column; pointer-events: auto; overflow: hidden; }
 .leaving-sheet { pointer-events: none !important; }
@@ -632,7 +635,7 @@ input[type="search"]::-webkit-search-cancel-button { display: none; -webkit-appe
 .compact .set .tabs { width: 22rem; }
 
 /* ------------------------------------------------------------ Démarrage et accueil de la première fois */
-#boot { position: fixed; inset: 0; z-index: 10; overflow: hidden; }
+#boot { position: absolute; inset: 0; z-index: 10; overflow: hidden; }
 #boot > *, #boot .stage > *, #boot .plate > *, #boot .lines *, #boot .full img { position: absolute; }
 #boot .blank { inset: 0; background: #06080c; }
 @media (prefers-color-scheme: light) { #boot .blank { background: #f3f5f8; } }
@@ -657,7 +660,7 @@ input[type="search"]::-webkit-search-cancel-button { display: none; -webkit-appe
 #boot .hello b { display: block; font: 600 4.2rem/1.2 Geist, sans-serif; letter-spacing: -.03em; }
 #boot .hello i { display: inline-block; }
 #boot .hello span { display: block; margin-top: .7rem; font-size: 1.95rem; opacity: 0; }
-#welcome { position: fixed; inset: 0; z-index: 12; display: grid; place-items: center; overflow: auto; padding: calc(var(--top) + 8px) 20px calc(var(--bottom) + 8px); color: #fff; background: radial-gradient(circle at 50% 30%, #22304e, #0b0f1a 62%, #06080c); }
+#welcome { position: absolute; inset: 0; z-index: 12; display: grid; place-items: center; overflow: auto; padding: calc(var(--top) + 8px) 20px calc(var(--bottom) + 8px); color: #fff; background: radial-gradient(circle at 50% 30%, #22304e, #0b0f1a 62%, #06080c); }
 #welcome .box { width: min(600px, 100%); display: grid; gap: 20px; justify-items: center; text-align: center; }
 #welcome img { width: 128px; height: 128px; border-radius: 30px; box-shadow: 0 20px 50px rgb(0 0 0 / .6); }
 #welcome h1 { font-size: 40px; line-height: 1.08; font-weight: 650; letter-spacing: -.03em; }

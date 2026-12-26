@@ -196,7 +196,7 @@ export class Home {
   // -------------------------------------------------------------- Mise en page
 
   layout() {
-    const { clientWidth: w, clientHeight: h } = this.root.parentElement, b = document.body, narrow = w < NARROW;
+    const { clientWidth: w, clientHeight: h } = this.root, b = document.body, narrow = w < NARROW;
     // Tout est en rem : la taille choisie dans les réglages agrandit textes, boutons et blocs ensemble.
     const unit = 10 * (narrow ? Math.min(1, w / 400) : SIZES[this.model.settings.size]);
     document.documentElement.style.fontSize = unit + 'px';
@@ -209,7 +209,8 @@ export class Home {
     b.classList.toggle('stacked', !narrow && this.width / unit < 104);
     this.model.single = b.classList.contains('stacked');
     this.map.show(!narrow);
-    this.map.resize(w, h);
+    // La carte, elle, descend jusqu'au bord de l'écran.
+    this.map.resize(w, this.root.parentElement.clientHeight);
     this.$.dest.classList.toggle('glass', true);
     this.#rooms();
     this.refresh();

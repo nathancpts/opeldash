@@ -44,7 +44,7 @@ const keys = new Keyboard($('app'), {
     if (height) requestAnimationFrame(() => keys.field?.scrollIntoView({ block: 'nearest' }));
   },
 });
-const guard = new ScreenGuard($('app'), { standalone, changed: () => home.size && home.layout() });
+const guard = new ScreenGuard({ standalone, changed: () => home.size && home.layout() });
 setInterval(() => guard.check(), 1000);
 
 // Verre liquide : dessiné avec la carte. Sans carte (fenêtre étroite) ou si la puce ne suit pas, la feuille de style prend le relais.
