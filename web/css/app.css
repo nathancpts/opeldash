@@ -183,7 +183,7 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .mapbuttons { display: flex; align-items: center; gap: 1.2rem; }
 .mapbar .left { display: grid; gap: 1.2rem; justify-items: start; }
 .round { position: relative; width: 6.2rem; height: 6.2rem; border-radius: 50%; display: grid; place-items: center; }
-.round.back { color: var(--blue); animation: pop .4s var(--spring); }
+.back { height: 6.2rem; border-radius: 3.1rem; padding: 0 2.6rem 0 2.1rem; display: flex; align-items: center; gap: 1.1rem; font-size: 2.1rem; font-weight: 650; letter-spacing: -.01em; background: rgb(var(--ink)); color: var(--on-ink); box-shadow: 0 1.2rem 3rem -1rem rgb(0 0 0 / .6); animation: pop .4s var(--spring); }
 .round.hazards { color: #fff; background: linear-gradient(150deg, #ff9f43, #ff4b3a); animation: pop .4s var(--spring); }
 .round.hazards b { position: absolute; right: -.3rem; top: -.4rem; min-width: 2.6rem; height: 2.6rem; padding: 0 .6rem; border-radius: 1.3rem; background: #fff; color: #10151f; font: 700 1.6rem/2.6rem Geist; text-align: center; }
 /* 2D ou 3D : les deux choix sont écrits, celui en cours est allumé. */

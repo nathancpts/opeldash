@@ -5,6 +5,8 @@ import { Liquid } from './liquid.js';
 import { ROAD_LAYERS, flowLayers, mapImages, mapStyle, roadColors } from './map-style.js';
 
 const PITCH = 62;
+/** Secondes avant de revenir sur la voiture, en roulant, après un geste. */
+const RETURN = 15;
 /** Partie du tracé redessinée souvent, juste devant la voiture. */
 const NEAR = 2500;
 
@@ -32,8 +34,14 @@ export class ReliefMap {
   #flat = false;
   #room = 0;
   #extra = 0;
+  /** Gestes : doigts posés, fin de la molette, vue au début du geste, heure du dernier. */
+  #hands = 0;
+  #wheel = 0;
+  #grip = null;
   #released = 0;
-  #glide = 0;
+  /** Retour en douceur vers la voiture : écart de départ, qui s'efface en moins d'une seconde. */
+  #blend = null;
+  #centered = true;
   #seen = '';
   #route = null;
   #split = -1e9;
@@ -77,6 +85,7 @@ export class ReliefMap {
       bearing: this.#view.bearing,
       pitch: this.#view.pitch,
       maxPitch: 70,
+      minZoom: 5,
       attributionControl: false,
       dragRotate: false,
       pitchWithRotate: false,
@@ -85,6 +94,7 @@ export class ReliefMap {
       maxTileCacheSize: 160,
     });
     map.touchZoomRotate.enable({ around: 'center' });
+    map.scrollZoom.enable({ around: 'center' });
     map.touchZoomRotate.disableRotation();
     map.touchPitch.disable();
     map.doubleClickZoom.disable();
@@ -116,13 +126,19 @@ export class ReliefMap {
     map.on('sourcedata', (e) => {
       if (!this.drawn && e.tile && e.sourceId === 'osm' && ++pieces === 3) setTimeout(drawn, 450);
     });
-    for (const name of ['dragstart', 'zoomstart']) {
-      map.on(name, (e) => {
-        const two = (e.originalEvent?.touches?.length ?? 1) > 1;
-        if (e.originalEvent && !(name === 'dragstart' && (two || this.#zooming))) this.#free(name);
-      });
-    }
-    for (const name of ['dragend', 'zoomend']) map.on(name, (e) => { if (e.originalEvent) this.#released = performance.now() / 1000; });
+    // Dès qu'un doigt touche la carte, l'appli arrête de la déplacer : sinon elle annulerait le geste à chaque image.
+    const box = map.getCanvasContainer(), hold = (n) => {
+      this.#hands = n;
+      if (n) this.#grab().touched = true;
+    };
+    for (const n of ['touchstart', 'touchend', 'touchcancel']) box.addEventListener(n, (e) => hold(e.targetTouches.length), { capture: true, passive: true });
+    box.addEventListener('mousedown', () => hold(1), { capture: true });
+    addEventListener('mouseup', () => hold(0), { capture: true });
+    document.addEventListener('visibilitychange', () => hold(0));
+    box.addEventListener('wheel', () => {
+      this.#wheel = performance.now() / 1000 + 0.3;
+      this.#grab();
+    }, { capture: true, passive: true });
     this.map = map;
     return map;
   }
@@ -255,7 +271,13 @@ export class ReliefMap {
     }
   }
 
-  get #tilt() { return this.#flat ? 0 : PITCH; }
+  /** Vue de loin, la carte s'aplatit : inclinée, on ne verrait que l'horizon. */
+  #tiltAt(zoom) {
+    const t = clamp((zoom - 11) / 3.6, 0, 1);
+    return this.#flat ? 0 : PITCH * t * t * (3 - 2 * t);
+  }
+
+  get #tilt() { return this.#tiltAt(this.#zoom + this.#extra); }
   get #zoom() { return reliefZoom(this.car.speed) - (this.#flat ? 0.25 : 0) + { near: 0.6, normal: 0, far: -0.75 }[this.#taste.zoom]; }
   get #course() { return this.#taste.north ? 0 : this.car.ahead; }
 
@@ -272,36 +294,63 @@ export class ReliefMap {
     this.map.setStyle(mapStyle(v, this.#taste.tone), { diff: false });
   }
 
+  /** Ramène la carte sur la voiture, à son échelle normale. */
   follow(now = false) {
+    const away = !this.#centered;
     this.#extra = 0;
-    if (this.following) return;
     this.following = true;
-    this.onFollow(true);
-    if (now || !this.map || !this.car.here) return;
-    // Retour en douceur vers la voiture, puis le suivi image par image reprend.
-    this.#settle();
-    this.#glide = performance.now() / 1000 + 0.75;
-    this.map.easeTo({ ...this.#camera(), duration: 700, essential: true });
-  }
-
-  #free(kind) {
-    if (!this.following) return;
-    if (kind === 'zoomstart') {
-      // Deux doigts : le zoom change, mais la carte garde la voiture au centre.
-      const from = this.map.getZoom(), extra = this.#extra;
-      this.map.once('zoomend', () => {
-        this.#extra = clamp(extra + this.map.getZoom() - from, -4, 2.5);
-        this.#view.zoom = this.map.getZoom() - this.#extra;
-        this.#zooming = false;
-      });
-      this.#zooming = true;
-      return;
+    this.#grip = null;
+    if (this.map && this.car.here && away) {
+      this.#settle();
+      if (!now) this.#glide(0.85);
     }
-    this.following = false;
-    this.onFollow(false);
+    this.#report();
   }
 
-  #zooming = false;
+  /** Vrai quand la carte suit la voiture à son échelle normale : le bouton « Recentrer » ne sert alors à rien. */
+  #report() {
+    const centered = this.following && Math.abs(this.#extra) < 0.2;
+    if (centered === this.#centered) return;
+    this.#centered = centered;
+    this.onFollow(centered);
+  }
+
+  /** Part de la vue affichée, et rejoint en douceur la vue voulue, même si la voiture avance pendant ce temps. */
+  #glide(time) {
+    const { map } = this, c = map.getCenter(), to = this.#camera();
+    this.#blend = {
+      start: performance.now() / 1000, time, x: c.lng - to.center[0], y: c.lat - to.center[1],
+      zoom: map.getZoom() - to.zoom, bearing: delta(to.bearing, map.getBearing()), pitch: map.getPitch() - to.pitch,
+    };
+    this.#seen = '';
+  }
+
+  /** Début d'un geste : on retient la vue de départ. */
+  #grab() {
+    const { map } = this;
+    this.#blend = null;
+    return (this.#grip ??= { zoom: map.getZoom(), center: map.getCenter(), touched: false });
+  }
+
+  /** Fin d'un geste : carte déplacée, seulement zoomée, ou simple toucher. */
+  #release(now) {
+    const { map } = this, { zoom, center, touched } = this.#grip, p = map.project(center), q = map.project(map.getCenter());
+    this.#grip = null;
+    this.#released = now;
+    const moved = Math.hypot(p.x - q.x, p.y - q.y), zoomed = map.getZoom() - zoom;
+    if (this.following && touched && moved > (Math.abs(zoomed) > 0.15 ? 90 : 14)) this.following = false;
+    if (this.following) {
+      this.#extra = clamp(map.getZoom() - this.#zoom, -11, 3);
+      if (Math.abs(this.#extra) < 0.12) this.#extra = 0;
+      this.#settle();
+      this.#shape();
+      this.#glide(0.45);
+    } else {
+      const pitch = this.#tiltAt(map.getZoom());
+      if (Math.abs(pitch - map.getPitch()) > 3) map.easeTo({ pitch, duration: 420, essential: true });
+    }
+    this.#report();
+  }
 
   #camera() {
     const { here } = this.car, { h } = this.#size, v = this.#view;
@@ -316,11 +365,21 @@ export class ReliefMap {
     };
   }
 
+  #blended(to, now) {
+    const b = this.#blend;
+    if (!b) return to;
+    const t = clamp((now - b.start) / b.time, 0, 1), k = 1 - t * t * t * (t * (6 * t - 15) + 10);
+    if (t === 1) this.#blend = null;
+    return { ...to, center: [to.center[0] + b.x * k, to.center[1] + b.y * k], zoom: to.zoom + b.zoom * k, bearing: to.bearing + b.bearing * k, pitch: to.pitch + b.pitch * k };
+  }
+
   tick(now, dt) {
     const { car, map } = this;
     if (!this.#active || !map || !car.here) return;
-    if (!this.following && car.speed > 4 && now - this.#released > 12 && !map.isMoving()) this.follow();
-    if (this.following && now >= this.#glide && !this.#zooming) {
+    if (this.#grip && !this.#hands && now > this.#wheel && !map.isMoving()) this.#release(now);
+    // En roulant, la carte revient toute seule sur la voiture.
+    if (!this.#centered && !this.#grip && car.speed > 4 && now - this.#released > RETURN) this.follow();
+    if (this.following && !this.#grip) {
       const v = this.#view;
       v.zoom += (this.#zoom - v.zoom) * (1 - Math.exp(-dt / 2.4));
       const tilt = this.#tilt;
@@ -340,9 +399,9 @@ export class ReliefMap {
       v.anchor += (this.#anchor - v.anchor) * (1 - Math.exp(-dt / 0.25));
       v.room += (this.#room - v.room) * (1 - Math.exp(-dt / 0.25));
       const id = [car.here.lat.toFixed(7), car.here.lon.toFixed(7), v.zoom.toFixed(3), v.bearing.toFixed(2), v.anchor.toFixed(4), v.room.toFixed(1), v.pitch.toFixed(2), this.#extra.toFixed(2)].join();
-      if (id !== this.#seen) {
+      if (id !== this.#seen || this.#blend) {
         this.#seen = id;
-        map.jumpTo(this.#camera());
+        map.jumpTo(this.#blended(this.#camera(), now));
       }
     }
     const p = map.project([car.here.lon, car.here.lat]), { w, h } = this.#size;

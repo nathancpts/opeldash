@@ -140,8 +140,9 @@ function frame(ms) {
   const now = ms / 1000, dt = Math.min(0.1, Math.max(0, now - last));
   last = now;
   model.gps.live();
-  model.car.step(performance.now() / 1000);
-  map.tick(performance.now() / 1000, dt);
+  // L'heure de l'image, et non celle du calcul : le mouvement reste parfaitement régulier à l'écran.
+  model.car.step(now);
+  map.tick(now, dt);
   liquid.light = 300 + Math.sin((model.car.ahead * Math.PI) / 180) * 46;
   liquid.tick();
   home.frame(dt);

@@ -54,7 +54,7 @@ export class Home {
           <div class="demo glass" hidden>Démonstration <button data-do="stopDemo">Arrêter</button></div>
         </div>
         <div class="mapbuttons">
-          <button class="round back glass" data-do="recenter" aria-label="Recentrer sur la voiture" hidden>${icon('arrow', '2.6rem')}</button>
+          <button class="back" data-do="recenter" hidden>${icon('arrow', '2.3rem')}Recentrer</button>
           <button class="round hazards" data-do="hazards" aria-label="Alertes sur le trajet" hidden>${icon('triangle-alert', '2.9rem', 2.4)}<b></b></button>
           <button class="seg glass" data-do="swap" aria-label="Changer la vue de la carte"><b class="wide">2D</b><b class="wide">3D</b></button>
         </div>
