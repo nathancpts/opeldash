@@ -42,6 +42,8 @@ export class CarMotion {
   #drift = 0;
   #spin = 0;
   #speed = 0;
+  /** Vitesse affichée à l'écran, sans paliers. */
+  get rolling() { return this.#speed; }
   #facing = false;
   /** Dernier écart de direction net, et bruit constaté du cap donné par le GPS (1 : normal). */
   #lean = 0;

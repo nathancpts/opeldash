@@ -249,7 +249,8 @@ export class Home {
     this.panel.fit({ embedded: false, bare: false });
     // La voiture reste au milieu de la partie libre de la carte.
     if (room) this.map.free = w - room - m;
-    const above = room, clock = width - above - (guiding ? 47.4 * unit : 0) > 22 * unit;
+    const above = room, spare = width - above - (guiding ? 47.4 * unit : 0), clock = spare > 22 * unit;
+    this.$.clock.classList.toggle('tight', spare < 33.5 * unit);
     root.querySelector('.top').style.paddingRight = above + 'px';
     show(root.querySelector('.clock'), clock);
     show(this.$.find, desk && !guiding);
@@ -364,7 +365,7 @@ export class Home {
     // Dans un tunnel, sur un trajet, la voiture continue sur sa lancée : la position est estimée.
     const guessed = lost && model.nav.phase === 'guiding' && model.car.along !== null;
     text(unit, this.styleName ?? (guessed ? 'Position estimée' : lost ? 'GPS perdu' : unsure ? 'GPS imprécis' : 'km/h'));
-    this.map.puck.el.classList.toggle('guess', lost);
+    this.map.ghost = lost;
     speed.classList.toggle('unsure', unsure);
     speed.classList.toggle('over', over);
     show(sign, limit !== null);

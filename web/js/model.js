@@ -1,6 +1,7 @@
 // Cœur de l'appli : relie le GPS, la carte, le guidage, la musique et les réglages.
 import { Alerts } from './alerts.js';
 import { Emitter, duration, store, wait } from './base.js';
+import { PAINTS } from './car3d.js';
 import { CARDS } from './cards.js';
 import { Chime } from './chime.js';
 import { GAUGES } from './draw.js';
@@ -41,6 +42,8 @@ const SETTINGS = {
   relief: YES,
   spots: ['all', ['all', 'main', 'none']],
   route: ['blue', ['blue', 'cyan', 'violet', 'green', 'pink']],
+  marker: ['car', ['car', 'arrow']],
+  paint: ['white', Object.keys(PAINTS)],
   // Trajet
   guidance: ['opel', ['opel', 'waze']],
   avoidTolls: NO,

@@ -1,6 +1,7 @@
 // Feuilles par-dessus la carte : destination, essence, réglages.
 import { KINDS, detailOf, titleOf } from './alerts.js';
 import { decimal, duration, written } from './base.js';
+import { PAINTS } from './car3d.js';
 import { CARDS } from './cards.js';
 import { GAUGES, drawGauge, rgba } from './draw.js';
 import { distance } from './geo.js';
@@ -471,7 +472,10 @@ const ROOMS = {
       ${u.row('zoom-in', 'c-teal', 'Zoom', '', u.pick('zoom', [['near', 'Proche'], ['normal', 'Normal'], ['far', 'Large']]))}
       ${u.row('building-2', 'c-grey', 'Immeubles en relief', '', u.toggle('relief'))}
       ${u.row('landmark', 'c-violet', 'Lieux', 'Monuments, parcs, gares, stations', u.pick('spots', [['all', 'Tous'], ['main', 'Célèbres'], ['none', 'Aucun']]))}
-      ${u.tall('route', 'c-blue', 'Couleur du trajet', '', `<div class="tones">${Object.entries(ROUTE_TONES).map(([k, t]) => `<button data-set="route:${k}" class="${m.settings.route === k ? 'on' : ''}" style="--tone:${t.day[0]}" aria-label="${t.title}"></button>`).join('')}</div>`)}</div>`,
+      ${u.tall('route', 'c-blue', 'Couleur du trajet', '', `<div class="tones">${Object.entries(ROUTE_TONES).map(([k, t]) => `<button data-set="route:${k}" class="${m.settings.route === k ? 'on' : ''}" style="--tone:${t.day[0]}" aria-label="${t.title}"></button>`).join('')}</div>`)}</div>
+      <h3>Ta voiture</h3><div class="group">
+      ${u.row('car', 'c-violet', 'Sur la carte', '', u.pick('marker', [['car', 'Voiture'], ['arrow', 'Flèche']]))}
+      ${m.settings.marker === 'car' ? u.tall('palette', 'c-amber', 'Peinture', '', `<div class="tones">${Object.entries(PAINTS).map(([k, p]) => `<button data-set="paint:${k}" class="${m.settings.paint === k ? 'on' : ''}" style="--tone:rgb(${p.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.6 * 1.02))).join(' ')})" aria-label="${p.title}"></button>`).join('')}</div>`) : ''}</div>`,
   },
   route: {
     title: 'Trajet', icon: 'navigation', color: 'c-violet',

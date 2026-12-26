@@ -61,7 +61,7 @@ map.onDrawn = () => {
 /** Réglages qui changent la carte ou l'écran. */
 function apply(key) {
   const s = model.settings;
-  map.taste = { north: s.north, zoom: s.zoom, relief: s.relief, spots: s.spots, tone: s.route };
+  map.taste = { north: s.north, zoom: s.zoom, relief: s.relief, spots: s.spots, tone: s.route, marker: s.marker, paint: s.paint };
   map.flow = s.flow && !model.demo ? model.traffic.tiles : null;
   liquid.on = s.liquid;
   document.body.dataset.dim = s.dim;
@@ -88,6 +88,9 @@ model.on('refresh', () => {
     // Vue de dessus avec le nord en haut : la route peut aller partout, la voiture reste au centre.
     map.anchor = home.desk ? 0.3 : model.settings.north || model.cards || document.body.classList.contains('stacked') ? 0.5 : 0.6;
     map.step = model.nav.progress?.step ?? null;
+    // Le clignotant s'allume avant de tourner, comme sur la vraie voiture.
+    const p = model.nav.phase === 'guiding' ? model.nav.progress : null, near = p && p.distance < Math.max(55, model.gps.kmh * 1.4);
+    map.signal = !near || p.step.kind === 'arrive' ? 0 : p.step.kind.endsWith('left') || p.step.kind === 'uturn' ? -1 : p.step.kind.endsWith('right') || p.step.kind === 'roundabout' ? 1 : 0;
   });
 });
 model.on('light', light);
