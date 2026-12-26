@@ -16,6 +16,7 @@ import { signs, travelTime } from './route.js';
 import { FUELS, byPrice } from './services.js';
 import { PAINTS } from './vehicle.js';
 import { arrive, fromSpot, lastTouched, leave } from './spring.js';
+import { REASONS } from './player.js';
 import { packUp, takeBack } from './transfer.js';
 import { VERSION } from './version.js';
 import { VOICES } from './voice.js';
@@ -527,6 +528,9 @@ const TRAFFIC = {
 /** Couleur de la voiture, la même sur la carte et dans la vue autoroute. */
 const paints = (u, m) => u.tall('palette', 'c-amber', 'Couleur de la voiture', '', `<div class="tones">${Object.entries(PAINTS).map(([k, p]) => `<button data-set="paint:${k}" class="${m.settings.paint === k ? 'on' : ''}" style="--tone:rgb(${p.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.45))).join(' ')})" aria-label="${p.title}"></button>`).join('')}</div>`);
 
+/** Où en est le lecteur intégré, en quelques mots. */
+const PLAYERS = ({ spotify: s }) => (!s.here ? 'L’appli Spotify doit être ouverte' : s.wantsGrant ? 'Il manque ton accord : ouvre la musique' : { ready: 'Prêt', failed: REASONS[s.player.reason], loading: 'Connexion…', connecting: 'Connexion…', waiting: 'Se connecte au prochain toucher', off: '' }[s.player.state]);
+
 const ROOMS = {
   drive: {
     title: 'Conduite', icon: 'gauge', color: 'c-red',
@@ -562,8 +566,9 @@ const ROOMS = {
       ${u.row('volume-2', 'c-teal', 'Consignes à voix haute', '', u.toggle('voice'))}
       ${m.settings.voice ? `${u.tall('user', 'c-blue', 'Qui parle', '', `<div class="duo">${u.pick('narrator', Object.entries(VOICES))}<button data-sample>Écouter</button></div>`)}
       ${u.row('gauge', 'c-violet', 'Débit', '', u.pick('speech', [['slow', 'Lent'], ['normal', 'Normal'], ['fast', 'Rapide']]))}
-      ${u.row('audio-lines', 'c-amber', 'Voix plus forte', 'Pour passer au-dessus de la musique', u.toggle('loud'))}` : ''}</div>
-      <p class="foot">Aucun son ? Coupe le mode silencieux de l’iPad dans le centre de contrôle.</p>
+      ${u.row('audio-lines', 'c-amber', 'Voix plus forte', '', u.toggle('loud'))}
+      ${u.row('music', 'c-spotify', 'Musique pendant une consigne', '', u.pick('hush', [['over', 'Continue'], ['pause', 'En pause']]))}
+      ${u.row('volume-2', 'c-red', 'Parler en mode silencieux', 'Met en pause les autres applis de musique', u.toggle('through'))}` : ''}</div>
       <h3>Éviter</h3><div class="group">
       ${u.row('euro', 'c-amber', 'Les péages', '', u.toggle('avoidTolls'))}
       ${u.row('car', 'c-red', 'Les autoroutes', '', u.toggle('avoidHighways'))}
@@ -634,6 +639,7 @@ const ROOMS = {
       return `<div class="group">
         ${u.row('download', 'c-blue', 'Mise à jour', update[0] || `Version ${VERSION}`, update[1])}
         ${m.spotify.link === 'connected' ? u.row('music', 'c-spotify', 'Spotify', safe(m.spotify.user?.name ?? ''), '<div class="chips"><button data-disconnect>Déconnecter</button></div>') : u.go('data-spotify', 'music', 'c-spotify', 'Spotify', 'Relier')}
+        ${m.spotify.link === 'connected' ? u.row('tablet', 'c-teal', 'La musique joue dans', PLAYERS(m), u.pick('player', [['opel', 'Opel Dash'], ['spotify', 'Spotify']])) : ''}
         ${u.go('data-demo', 'circle-play', 'c-red', 'Démonstration', 'Trajet simulé dans Paris')}
         ${u.go('data-reset', 'refresh-cw', 'c-teal', 'Remettre le trajet à zéro', decimal(m.trip.kilometers) + ' km')}
         ${u.go('data-side', 'columns-2', 'c-violet', 'Mettre Waze à côté', '')}

@@ -30,14 +30,15 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 - Info trafic TomTom (clé gratuite) : lignes rouges sur les routes, accidents, incendies, travaux, routes barrées contournées toutes seules,
   heure d'arrivée avec les bouchons. Une seule alerte à la fois, puis elle s'efface. Météo dangereuse et rappel de pause, sans clé.
 - Guidage au choix : dans Opel Dash (tracé et voix) ou dans l'appli Waze. Un toucher sur la manœuvre ouvre les étapes : ajouter un arrêt, tout voir, arrêter.
-- Spotify (Premium) avec paroles synchronisées. Trois widgets au choix, ouverts d'un toucher sur la vitesse.
+- Spotify (Premium) joué par Opel Dash lui-même, avec le lecteur officiel pour le web : l'appli Spotify ne s'ouvre pas, et la voix du guidage
+  passe par-dessus la musique, même en mode silencieux. Paroles synchronisées. Trois widgets au choix, ouverts d'un toucher sur la vitesse.
 - Verre liquide : les blocs déforment la carte comme de vraies lentilles (dessinés par la carte graphique, `web/js/liquid.js`).
 - Fenêtre étroite à côté de Waze : la carte disparaît, le reste se range en colonne.
 - S'ouvre sans réseau, et garde les morceaux de carte déjà vus.
 
 ### Relier Spotify (une seule fois)
 1. https://developer.spotify.com/dashboard › Create app.
-2. Redirect URI : `https://nathancpts.github.io/opeldash/spotify.html`, cocher Web API, enregistrer.
+2. Redirect URI : `https://nathancpts.github.io/opeldash/spotify.html`, cocher Web API et Web Playback SDK, enregistrer.
 3. Copier le Client ID dans Opel Dash (panneau musique), puis « Se connecter à Spotify ».
 
 ### Activer l'info trafic (une seule fois)

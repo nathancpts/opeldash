@@ -3,6 +3,7 @@ import { artTones } from './colors.js';
 import { icon } from './icons.js';
 import { CLEAR, quiet } from './keyboard.js';
 import { lineAt } from './lyrics.js';
+import { REASONS } from './player.js';
 import { SHELVES, prepareLogin, redirectUri } from './spotify.js';
 
 const minutes = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -81,14 +82,14 @@ export class MusicPanel {
     }
     spotify.queueOpen = on && this.#page === 'queue';
     if (!on) return;
-    const view = spotify.link;
+    const view = this.#asking && spotify.wantsGrant ? 'grant' : spotify.link;
     if (view !== this.#view) {
       this.#view = view;
       this.el.innerHTML = view === 'connected' ? this.#frame() : this.#setup(view);
       for (const i of this.el.querySelectorAll('input')) quiet(i);
       this.#seen = {};
       if (view === 'connected') this.#open(this.#page);
-      if (view === 'signedOut') this.#prepare();
+      if (view === 'signedOut' || view === 'grant') this.#prepare();
     }
     if (view !== 'connected') return;
     const t = spotify.track, all = (s, write) => this.el.querySelectorAll(s).forEach(write);
@@ -106,12 +107,28 @@ export class MusicPanel {
       b.classList.toggle('on', v !== 'off');
       b.setAttribute('aria-label', REPEAT[v][1]);
     });
+    // Ce qui empêche la musique de jouer ici, avec de quoi le régler.
+    const failed = spotify.here && !spotify.demo && spotify.player.state === 'failed' ? spotify.player.reason : null;
+    this.#once('here', spotify.wantsGrant ? 'grant' : failed ?? '', (v) => {
+      const b = this.$('.here1');
+      b.hidden = !v;
+      b.dataset.act = { grant: 'grant', auth: 'grant', drm: 'app' }[v] ?? 'retry';
+      if (v) b.innerHTML = `${icon(v === 'grant' ? 'tablet' : 'triangle-alert', '2.4rem', 2.1)}<span>${v === 'grant' ? 'Écoute ici, sans ouvrir Spotify' : REASONS[v]}</span><b>${{ grant: 'Activer', auth: 'Reconnecter', drm: 'Utiliser l’appli' }[v] ?? 'Réessayer'}</b>`;
+    });
     this.#once('away', spotify.elsewhere ? spotify.device.name : '', (v) => {
-      const b = this.$('.away');
+      const b = this.$('.away:not(.here1)');
       b.hidden = !v;
       if (v) b.innerHTML = `${icon(/tv/i.test(spotify.device.type) ? 'tv' : 'speaker', '2.4rem', 2.1)}<span class="cut">Sur ${safe(v)}</span><b>Ramener ici</b>`;
     });
     this.song();
+  }
+
+  /** Vrai quand la page d'autorisation est ouverte dans le panneau. */
+  #asking = false;
+  /** Demande l'accord de Spotify pour jouer la musique dans Opel Dash. */
+  ask(on = true) {
+    this.#asking = on;
+    this.refresh(!this.el.hidden);
   }
 
   #seen = {};
@@ -188,7 +205,7 @@ export class MusicPanel {
       <div class="now">
         <div class="head"><div class="art t-art" data-icon="4.4rem"></div><div class="names"><b class="t-title"></b><p class="t-artist cut"></p></div>
         <button class="heart" data-act="like" aria-label="J’aime ce titre">${icon('heart', '2.8rem', 2.2)}</button></div>
-        <button class="away" data-act="bring" hidden></button>
+        <button class="away here1" data-act="grant" hidden></button><button class="away" data-act="bring" hidden></button>
         <div class="progress"><div class="scrub"><div class="bar"><i></i></div><em></em></div><div class="times"><span></span><span></span></div></div>
         <div class="transport"><button class="side" data-act="shuffle" aria-label="Lecture aléatoire">${icon('shuffle', '2.6rem', 2.2)}</button>${transport(true)}<button class="side" data-act="repeat"></button></div>
       </div>
@@ -415,18 +432,19 @@ export class MusicPanel {
 
   #setup(link) {
     const head = `<div class="head"><div class="logo">${icon('music', '2.9rem', 2.8)}</div><b class="wide" style="flex:1">Spotify</b><button class="close" data-do="music" aria-label="Fermer la musique">${icon('x', '2.3rem', 2.9)}</button></div>`;
-    if (link === 'signedOut') {
-      return `<div class="setup">${head}<p>Ta clé est enregistrée. Connecte ton compte : la page de Spotify s’ouvre, tu acceptes, et c’est fini.</p>
-        <a class="main-button" data-login target="_blank" rel="opener">Se connecter à Spotify</a>
+    if (link === 'signedOut' || link === 'grant') {
+      const grant = link === 'grant';
+      return `<div class="setup">${head}${grant ? '<b style="font-size:2.2rem;line-height:1.25;color:rgb(var(--ink))">La musique, directement ici</b><p>Opel Dash peut jouer Spotify lui-même : l’appli Spotify ne s’ouvre plus, et la voix du guidage passe par-dessus la musique. Il manque ton accord, une seule fois.</p>' : '<p>Ta clé est enregistrée. Connecte ton compte : la page de Spotify s’ouvre, tu acceptes, et c’est fini.</p>'}
+        <a class="main-button" data-login target="_blank" rel="opener">${grant ? 'Donner mon accord' : 'Se connecter à Spotify'}</a>
         <div class="waiting" hidden style="display:grid;gap:12px"><p>Spotify t’a donné un code à copier ? Colle-le ici.</p>
         <div class="duo"><input type="text" name="code" placeholder="Code" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button data-act="pasteCode" aria-label="Coller">${icon('clipboard-paste', '2.5rem')}</button></div>
         <button class="main-button ink" data-act="code">Valider le code</button></div>
-        <button class="plain" data-act="change">Changer de clé</button></div>`;
+        ${grant ? '<button class="plain" data-act="later">Plus tard</button>' : '<button class="plain" data-act="change">Changer de clé</button>'}</div>`;
     }
     return `<div class="setup">${head}<p>À faire une seule fois. Il faut Spotify Premium. Le plus simple : fais-le sur le Mac, copie la clé là-bas, puis colle-la ici (Mac et iPad partagent le presse-papiers).</p>
       <ol><li><div>Ouvre <b>developer.spotify.com/dashboard</b> et clique sur « Create app ».</div></li>
       <li><div>Dans « Redirect URIs », mets exactement :<code>${redirectUri()}</code></div></li>
-      <li><div>Coche « Web API », enregistre, puis copie le « Client ID » ici :</div></li></ol>
+      <li><div>Coche « Web API » et « Web Playback SDK », enregistre, puis copie le « Client ID » ici :</div></li></ol>
       <div class="duo"><input type="text" name="client" placeholder="Client ID" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button data-act="pasteClient" aria-label="Coller">${icon('clipboard-paste', '2.5rem')}</button></div>
       <button class="main-button" data-act="save" disabled>Enregistrer la clé</button>
       <button class="plain" data-act="copy">Copier l’adresse de retour</button></div>`;
@@ -462,6 +480,16 @@ export class MusicPanel {
     if (name === 'shuffle') spotify.setShuffle(!spotify.shuffle);
     if (name === 'repeat') spotify.nextRepeat();
     if (name === 'bring') spotify.bring();
+    if (name === 'grant') this.ask();
+    if (name === 'later') this.ask(false);
+    if (name === 'app') {
+      this.model.settings.player = 'spotify';
+      this.model.say('La musique jouera dans l’appli Spotify');
+    }
+    if (name === 'retry') {
+      await spotify.player.prepare();
+      spotify.touch();
+    }
     if (name === 'like' && this.#liked.uri) {
       const on = !this.#liked.on;
       this.#liked.on = on;

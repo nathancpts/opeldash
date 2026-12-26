@@ -124,19 +124,29 @@ model.on('stopDemo', () => {
 const openSpotify = () => { location.href = 'spotify://'; };
 model.spotify.on('open', openSpotify);
 model.spotify.on('asleep', () => {
+  // Opel Dash ne t'emmène jamais dans Spotify tout seul, sauf si tu as choisi d'y laisser la musique.
+  if (model.spotify.here) {
+    model.toggleMusic(true);
+    return;
+  }
   model.say('Spotify s’ouvre : reviens ici, la lecture démarre');
   setTimeout(openSpotify, 900);
 });
+model.spotify.on('grant', () => {
+  model.toggleMusic(true);
+  requestAnimationFrame(() => home.panel.ask());
+});
 // La page de connexion a rendu l'accès pendant que l'appli attendait derrière.
-let linked = model.spotify.link;
+const access = () => model.spotify.link + model.spotify.canStream;
+let linked = access();
 const recheck = () => {
-  const now = model.spotify.link;
-  if (now === 'connected' && linked !== 'connected') model.spotify.connected();
+  const now = access();
+  if (now !== linked && model.spotify.link === 'connected') model.spotify.connected();
   linked = now;
 };
 addEventListener('storage', (e) => e.key === 'od.spotify.token' && recheck());
 document.addEventListener('visibilitychange', () => document.hidden || recheck());
-model.spotify.on('link', () => { linked = model.spotify.link; });
+model.spotify.on('link', () => { linked = access(); });
 
 // Nouvelle version : tout de suite si la voiture est à l'arrêt et l'écran au repos, sinon au prochain passage dans les réglages.
 const opened = Date.now();

@@ -1,6 +1,6 @@
 // Voix du guidage. Léa et Hugo sont enregistrés d'avance, phrase par phrase : même qualité partout, même sans réseau.
 // La voix de l'iPad reste au choix, et sert de secours quand une phrase n'existe pas en enregistrement.
-import { context, ready, unlock } from './audio.js';
+import { context, hush, ready, speak, unlock } from './audio.js';
 import { wait } from './base.js';
 
 export const VOICES = { lea: 'Léa', hugo: 'Hugo', ipad: 'iPad' };
@@ -20,6 +20,9 @@ export class Voice {
   rate = 1;
   /** Plus fort que la musique. */
   loud = false;
+  /** Musique jouée par Opel Dash : `playing`, `pause()` et `resume()`. `yields` : elle s'arrête le temps de la consigne. */
+  music = null;
+  yields = false;
 
   #synth = globalThis.speechSynthesis ?? null;
   #system = null;
@@ -31,6 +34,8 @@ export class Voice {
   /** Phrases en attente, et celle qui se dit. */
   #queue = [];
   #now = null;
+  #rest = 0;
+  #paused = false;
 
   constructor() {
     this.#pick();
@@ -94,11 +99,15 @@ export class Voice {
     this.#now = null;
     now?.stop?.();
     this.#synth?.cancel();
+    if (now) this.#finish();
   }
 
   async #next() {
     const line = this.#queue.shift();
-    if (!line) return;
+    if (!line) {
+      this.#finish();
+      return;
+    }
     const turn = (this.#now = { stop: null }), over = () => {
       if (this.#now !== turn) return;
       this.#now = null;
@@ -108,11 +117,35 @@ export class Voice {
       const clips = await Promise.all(line.parts.map((id) => this.#clip(id))).catch(() => null);
       if (this.#now !== turn) return;
       if (clips) {
-        this.#play(clips, line.parts, turn, over);
+        await this.#begin();
+        if (this.#now === turn) this.#play(clips, line.parts, turn, over);
         return;
       }
     }
+    await this.#begin();
     if (this.#now === turn) this.#read(line.text, turn, over);
+  }
+
+  /** La place est faite à la voix : bonne famille de son, et musique en pause si tu l'as voulu. */
+  async #begin() {
+    clearTimeout(this.#rest);
+    const changed = speak(this);
+    if (this.yields && !this.#paused && this.music?.playing) {
+      this.#paused = true;
+      await Promise.race([this.music.pause(), wait(400)]);
+    }
+    if (changed) await wait(140);
+  }
+
+  /** Plus rien à dire : la musique reprend. */
+  #finish() {
+    clearTimeout(this.#rest);
+    this.#rest = setTimeout(() => {
+      if (this.#now) return;
+      hush(this);
+      if (this.#paused) this.music?.resume();
+      this.#paused = false;
+    }, 350);
   }
 
   #clip(id) {
@@ -127,7 +160,8 @@ export class Voice {
 
   #play(clips, ids, turn, over) {
     const a = context(), gain = a.createGain(), nodes = [];
-    gain.gain.value = this.loud ? 1.7 : 1;
+    // Par-dessus la musique, la voix monte : l'iPad ne laisse pas une appli web baisser Spotify.
+    gain.gain.value = (this.loud ? 1.7 : 1) * (this.music?.playing && !this.#paused ? 1.5 : 1);
     // Un limiteur : plus fort, sans jamais saturer.
     const limit = a.createDynamicsCompressor();
     limit.threshold.value = -5;

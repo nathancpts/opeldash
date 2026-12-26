@@ -1,5 +1,5 @@
 // Petits sons fabriqués sur place : dépassement de vitesse et arrivée d'une alerte. L'iPad ne les autorise qu'après un premier toucher.
-import { context, unlock } from './audio.js';
+import { context, hush, speak, unlock } from './audio.js';
 
 export class Chime {
   unlock() { unlock(); }
@@ -8,6 +8,9 @@ export class Chime {
   play(notes = [880, 660], gap = 0.13) {
     const a = context();
     if (!a || a.state !== 'running') return;
+    speak(this);
+    clearTimeout(this.rest);
+    this.rest = setTimeout(() => hush(this), 900);
     notes.forEach((f, i) => {
       const t = a.currentTime + i * gap;
       // Une note et son octave, très légère : un son de verre plutôt qu'un bip.

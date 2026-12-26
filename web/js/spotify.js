@@ -4,11 +4,13 @@
 // qu'au bon moment (fin du titre, action de ta part, vérification espacée).
 import { Emitter, HttpError, query, request, store } from './base.js';
 import { clamp } from './geo.js';
+import { claim, retune } from './audio.js';
+import { LocalPlayer, REASONS, STREAM } from './player.js';
 
 const AUTH = 'https://accounts.spotify.com/';
 const API = 'https://api.spotify.com/v1';
 const SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing '
-  + 'playlist-read-private playlist-read-collaborative user-library-read user-library-modify user-read-recently-played user-top-read';
+  + 'playlist-read-private playlist-read-collaborative user-library-read user-library-modify user-read-recently-played user-top-read ' + STREAM;
 
 export const redirectUri = () => new URL('spotify.html', globalThis.location?.href ?? 'https://exemple.fr/').href.split(/[?#]/)[0];
 
@@ -141,6 +143,9 @@ export class SpotifyService extends Emitter {
   context = null;
   /** Titres qui suivent. */
   queue = [];
+  /** Vrai : la musique joue dans Opel Dash. Faux : dans l'appli Spotify. */
+  here = true;
+  player = new LocalPlayer(() => this.#token());
 
   #anchor = { at: 0, seconds: 0 };
   #next = 0;
@@ -148,6 +153,8 @@ export class SpotifyService extends Emitter {
   #pending = null;
   #refreshing = null;
   #queueTurn = 0;
+  /** Vrai dès que Spotify a dit une fois ce qui joue. */
+  #asked = false;
 
   /** unset : pas encore de clé ; signedOut ; connected. */
   get link() {
@@ -161,8 +168,57 @@ export class SpotifyService extends Emitter {
     this.emit('link');
   }
 
+  constructor() {
+    super();
+    const { player } = this;
+    player.on('playing', (s) => this.#heard(s));
+    player.on('state', () => {
+      if (player.state === 'failed' && player.reason === 'auth') this.canStream = false;
+      this.emit('link');
+    });
+    player.on('blocked', () => this.say('Touche Lecture pour lancer la musique'));
+    player.on('trouble', () => this.say('Ce titre ne peut pas être lu ici'));
+  }
+
   /** Vrai quand la musique sort ailleurs que sur cet iPad (télé, enceinte, téléphone). */
-  get elsewhere() { return !this.demo && !!this.device && !isTablet(this.device); }
+  get elsewhere() { return !this.demo && !!this.device && !this.#isHere(this.device) && !isTablet(this.device); }
+
+  /** Vrai quand la musique vient de l'appli Spotify de l'iPad, ou qu'on ne le sait pas encore. */
+  get foreign() { return this.link === 'connected' && !this.player.active && (this.playing || !this.#asked); }
+
+  #isHere(d) { return d?.type === 'here' || (!!d?.id && d.id === this.player.id); }
+
+  /** Le compte autorise-t-il la lecture ici ? Il faut l'avoir accepté une fois sur la page de Spotify. */
+  get canStream() { return /\bstreaming\b/.test(store.get('spotify.token')?.scope ?? ''); }
+  set canStream(v) {
+    const t = store.get('spotify.token');
+    if (!v && t) store.set('spotify.token', { ...t, scope: (t.scope ?? '').replace(/\bstreaming\b/, '') });
+  }
+
+  /** Vrai s'il manque seulement ton accord pour jouer la musique ici. */
+  get wantsGrant() { return this.here && !this.demo && this.link === 'connected' && !this.canStream; }
+
+  /** Prépare le lecteur intégré, si le compte le permet. */
+  warm() {
+    if (this.demo || this.link !== 'connected') return;
+    if (this.here && this.canStream) this.player.prepare(); else if (!this.here && this.player.state !== 'off') this.player.stop();
+  }
+
+  /** À chaque toucher de l'écran. */
+  touch() { if (this.here) this.player.touch(); }
+
+  /** Le lecteur intégré annonce un changement : c'est lui qui a raison. */
+  #heard(s) {
+    if (this.demo) return;
+    this.#next = Date.now() + (s ? 60000 : 1500);
+    if (!s) {
+      // La musique est partie sur un autre appareil, ou s'est arrêtée.
+      if (this.#isHere(this.device)) this.#set({ ...this.#now(), playing: false });
+      return;
+    }
+    this.#set({ ...s, device: { id: this.player.id, name: 'Opel Dash', type: 'here' } });
+    retune();
+  }
 
   /** Position dans le titre, en secondes. */
   position(now = Date.now()) {
@@ -187,6 +243,7 @@ export class SpotifyService extends Emitter {
   async connected() {
     this.#next = 0;
     this.emit('link');
+    this.warm();
     try {
       const me = await this.#call('GET', '/me');
       this.user = { id: me.id, name: me.display_name ?? me.id };
@@ -199,6 +256,7 @@ export class SpotifyService extends Emitter {
   }
 
   disconnect() {
+    this.player.stop();
     store.remove('spotify.token');
     store.remove('spotify.user');
     this.user = this.track = null;
@@ -245,6 +303,7 @@ export class SpotifyService extends Emitter {
   /** Appelé chaque seconde quand l'appli est à l'écran ; n'interroge Spotify qu'au moment utile. */
   async tick(open) {
     if (this.demo || this.#polling || Date.now() < this.#next || this.link !== 'connected') return;
+    if (this.player.active && this.playing) return;
     this.#polling = true;
     await this.#refresh();
     this.#polling = false;
@@ -260,6 +319,7 @@ export class SpotifyService extends Emitter {
     let s;
     try {
       const j = await this.#call('GET', '/me/player');
+      this.#asked = true;
       s = j ? readPlayer(j) : { ...this.#now(), playing: false };
     } catch {
       // Tunnel ou réseau absent : on garde le dernier titre affiché.
@@ -295,8 +355,13 @@ export class SpotifyService extends Emitter {
 
   toggle() {
     if (this.link !== 'connected') return;
-    if (!this.track) {
-      this.open();
+    if (this.player.active && !this.demo) {
+      this.#set({ ...this.#now(), playing: !this.playing });
+      this.player.toggle();
+      return;
+    }
+    if (!this.track && !this.demo) {
+      this.#again();
       return;
     }
     if (!this.playing && !this.demo) {
@@ -307,9 +372,20 @@ export class SpotifyService extends Emitter {
     this.#command('PUT', '/me/player/pause');
   }
 
+  /** Rien en cours : la lecture repart sur le dernier titre écouté, sinon sur tes titres likés. */
+  async #again() {
+    if (this.wantsGrant) {
+      this.emit('grant');
+      return;
+    }
+    const last = await this.shelf('recent').catch(() => []);
+    this.play(last[0] ?? { kind: 'liked', uri: 'liked', title: 'Titres likés' }, last[0] ? {} : { shuffle: true });
+  }
+
   /** Reprend la lecture, sur cet iPad. Si elle était ailleurs, elle revient ici. */
   async bring() {
     if (this.demo) return;
+    this.touch();
     const mine = await this.#mine();
     if (mine === undefined) return;
     if (!mine) {
@@ -317,17 +393,30 @@ export class SpotifyService extends Emitter {
       return;
     }
     const here = this.device?.id === mine.id;
-    this.#set({ ...this.#now(), playing: true, device: { id: mine.id, name: mine.name, type: 'tablet' } });
+    this.#set({ ...this.#now(), playing: true, device: { id: mine.id, name: mine.name, type: mine.type } });
     if (here) await this.#command('PUT', '/me/player/play?device_id=' + mine.id);
     else await this.#command('PUT', '/me/player', { device_ids: [mine.id], play: true });
   }
 
-  /** L'iPad dans la liste des appareils Spotify : null s'il dort, undefined si Spotify ne répond pas. */
+  /** L'appareil qui va jouer : Opel Dash, sinon l'appli Spotify de l'iPad. null s'il dort, undefined s'il n'y a rien à faire. */
   async #mine() {
+    if (this.wantsGrant) {
+      this.emit('grant');
+      return undefined;
+    }
+    if (this.here && this.player.state !== 'failed') {
+      this.warm();
+      const id = await this.player.ready();
+      if (id) {
+        claim();
+        return { id, name: 'Opel Dash', type: 'here' };
+      }
+    }
+    if (this.here && this.player.reason) this.say(REASONS[this.player.reason]);
     try {
       const d = pickDevice(await this.#call('GET', '/me/player/devices'), store.get('spotify.device'));
       if (d) store.set('spotify.device', d.id);
-      return d;
+      return d && { ...d, type: 'tablet' };
     } catch (e) {
       if (e.status !== 401) this.say('Spotify ne répond pas');
       return undefined;
@@ -340,15 +429,23 @@ export class SpotifyService extends Emitter {
     this.emit('asleep', item);
   }
 
-  next() { this.#command('POST', '/me/player/next'); }
+  next() {
+    if (this.player.active && !this.demo) this.player.next(); else this.#command('POST', '/me/player/next');
+  }
 
   previous() {
-    if (this.position() > 5) this.seek(0); else this.#command('POST', '/me/player/previous');
+    if (this.position() > 5) this.seek(0);
+    else if (this.player.active && !this.demo) this.player.previous();
+    else this.#command('POST', '/me/player/previous');
   }
 
   seek(seconds) {
     this.#anchor = { at: Date.now(), seconds };
     this.emit('state');
+    if (this.player.active && !this.demo) {
+      this.player.seek(seconds);
+      return;
+    }
     this.#command('PUT', '/me/player/seek?position_ms=' + Math.round(seconds * 1000));
   }
 
@@ -419,6 +516,7 @@ export class SpotifyService extends Emitter {
       if (item.kind === 'track') this.#set({ ...this.#now(), track: { uri: item.uri, title: item.title, artist: item.subtitle, album: '', art: item.art, duration: item.seconds || 200 }, playing: true, position: 0 });
       return;
     }
+    this.touch();
     const mine = await this.#mine();
     if (mine === undefined) return;
     if (!mine) {
@@ -435,7 +533,7 @@ export class SpotifyService extends Emitter {
     const context = item.kind === 'liked' ? `spotify:user:${this.user?.id ?? ''}:collection` : item.kind === 'track' ? item.context : item.uri;
     const body = !context || (item.kind === 'track' && !context.match(/:(album|playlist|collection)/)) ? after
       : { context_uri: context, ...(item.kind === 'track' ? { offset: { uri: item.uri } } : shuffle || item.kind === 'artist' ? {} : { offset: { position: 0 } }) };
-    if (item.kind === 'track') this.#set({ ...this.#now(), track: { uri: item.uri, title: item.title, artist: item.subtitle, album: '', art: item.art, duration: item.seconds || 0 }, playing: true, position: 0, device: { id: mine.id, name: mine.name, type: 'tablet' } });
+    if (item.kind === 'track') this.#set({ ...this.#now(), track: { uri: item.uri, title: item.title, artist: item.subtitle, album: '', art: item.art, duration: item.seconds || 0 }, playing: true, position: 0, device: { id: mine.id, name: mine.name, type: mine.type } });
     try {
       if (shuffle && this.device?.id === mine.id) await this.#call('PUT', `/me/player/shuffle?state=true&device_id=${mine.id}`).catch(() => {});
       try {

@@ -1,5 +1,6 @@
 // Cœur de l'appli : relie le GPS, la carte, le guidage, la musique et les réglages.
 import { Alerts } from './alerts.js';
+import { listen, retune } from './audio.js';
 import { Emitter, duration, store, wait } from './base.js';
 import { CARDS } from './cards.js';
 import { Chime } from './chime.js';
@@ -54,6 +55,12 @@ const SETTINGS = {
   avoidHighways: NO,
   avoidFerries: NO,
   voice: YES,
+  // La musique joue dans Opel Dash, ou dans l'appli Spotify
+  player: ['opel', ['opel', 'spotify']],
+  // Pendant une consigne, la musique continue ou se met en pause
+  hush: ['over', ['over', 'pause']],
+  // La voix s'entend même en mode silencieux
+  through: YES,
   narrator: ['lea', Object.keys(VOICES)],
   speech: ['normal', ['slow', 'normal', 'fast']],
   loud: NO,
@@ -232,6 +239,7 @@ export class Model extends Emitter {
     this.tilt.feed = (x, y, z) => this.gps.motion(x, y, z);
     this.spotify.on('track', () => this.lyrics.load(this.spotify.demo ? null : this.spotify.track)).on('link track state', touch);
     this.spotify.on('say', (t) => this.say(t));
+    this.#sound();
     this.spotify.on('queue', () => {
       const n = this.spotify.demo ? null : this.spotify.queue[0];
       if (!n) return;
@@ -243,6 +251,27 @@ export class Model extends Emitter {
     this.gps.adjust = +this.settings.adjust;
     this.#speech();
     this.#light();
+  }
+
+  /** La voix et la musique se partagent la sortie de son. */
+  #sound() {
+    const { spotify, voice, settings } = this, ours = () => spotify.player.active && !spotify.demo;
+    listen({ away: () => spotify.foreign, here: ours, always: () => settings.through });
+    voice.music = { get playing() { return ours() && spotify.playing; }, pause: () => spotify.player.pause(), resume: () => spotify.player.resume() };
+    // Le son ne s'ouvre qu'avec un vrai toucher : l'iPad compte le moment où le doigt se lève, pas celui où il se pose.
+    for (const n of ['pointerup', 'touchend', 'click']) {
+      document.addEventListener(n, () => {
+        voice.unlock();
+        spotify.touch();
+      }, { passive: true, capture: true });
+    }
+    this.#players();
+  }
+
+  #players() {
+    this.spotify.here = this.settings.player === 'opel';
+    this.voice.yields = this.settings.hush === 'pause';
+    this.spotify.warm();
   }
 
   #speech() {
@@ -284,8 +313,6 @@ export class Model extends Emitter {
     this.resume();
     addEventListener('pointerdown', () => {
       this.#touched = Date.now();
-      this.voice.unlock();
-      this.chime.unlock();
       if (this.settings.sensors) this.tilt.ask();
     }, { passive: true });
     screen.orientation?.addEventListener?.('change', () => this.gps.turned());
@@ -527,6 +554,8 @@ export class Model extends Emitter {
     if (key === 'look') this.#light();
     if (key === 'fuel') this.fuel.update(this.here, this.settings.fuel);
     if (key === 'voice' && !this.settings.voice) this.voice.stop();
+    if (key === 'player' || key === 'hush') this.#players();
+    if (key === 'through') retune();
     this.touch();
   }
 
