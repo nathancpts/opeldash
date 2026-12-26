@@ -47,7 +47,17 @@
 <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
-<script type="module" src="js/app.js"></script>
+<script>
+// Page gardée par le navigateur alors qu'une nouvelle version vient de sortir : on reprend la page du serveur, une seule fois.
+function retake() {
+  try {
+    if (Date.now() - (sessionStorage.retake || 0) < 60000) return;
+    sessionStorage.retake = Date.now();
+  } catch (e) { return; }
+  fetch(location.pathname, { cache: 'reload' }).then(function () { location.reload(); }, function () {});
+}
+</script>
+<script type="module" src="js/app.js" onerror="retake()"></script>
 </head>
 <body class="night">
 <main id="app">

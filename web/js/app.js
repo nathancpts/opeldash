@@ -86,8 +86,10 @@ const opened = Date.now();
 updates.on('change', (state) => {
   if (state !== 'ready') return;
   const idle = !model.nav.active && !model.demo && model.gps.kmh === 0 && !sheets.opened && !model.music;
-  if (idle && Date.now() - opened < 60000) {
+  // Une seule fois par quart d'heure : quoi qu'il arrive, l'appli ne se recharge jamais en boucle.
+  if (idle && Date.now() - opened < 60000 && Date.now() - store.get('reloaded', 0) > 900000) {
     store.set('updated', Date.now());
+    store.set('reloaded', Date.now());
     updates.apply();
   } else {
     model.say('Nouvelle version prête : Réglages › Mise à jour');

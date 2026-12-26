@@ -85,6 +85,11 @@ export function mapStyle(night) {
       fill('apron', 'aeroway', c.tunnel, ['==', ['geometry-type'], 'Polygon']),
       { id: 'runway', type: 'line', ...src('aeroway'), filter: inClass('runway', 'taxiway'), paint: { 'line-color': c.path, 'line-width': wide(9) } },
 
+      // Vue de dessus : les contours des immeubles passent sous les routes et sous le tracé.
+      {
+        id: 'footprints', type: 'fill', ...src('building', { minzoom: 14 }), layout: { visibility: 'none' },
+        paint: { 'fill-color': c.print[0], 'fill-outline-color': c.print[1] },
+      },
       ...ROADS.map(([id, f, w, , min]) => line('tunnel-' + id, ['all', f, TUNNEL], c.tunnel, wide(w), { minzoom: min }, { 'line-dasharray': [1.6, 0.8] }, 'butt')),
       line('rail', ['all', inClass('rail', 'transit'), solid], c.rail, wide(1.3), { minzoom: 13 }),
       // La nuit, les grands axes rayonnent un peu : on lit la ville d'un coup d'œil.
@@ -107,10 +112,6 @@ export function mapStyle(night) {
       { id: 'turn-line', type: 'line', source: 'turn', filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': wide(3.2, 2) } },
       { id: 'turn-head', type: 'symbol', source: 'turn', filter: ['==', ['geometry-type'], 'Point'], layout: { 'icon-image': 'head', 'icon-size': ['interpolate', ['exponential', 1.75], ['zoom'], 14, 0.28, 17, 0.95, 19, 2.4], 'icon-rotate': ['get', 'bearing'], 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true } },
 
-      {
-        id: 'footprints', type: 'fill', ...src('building', { minzoom: 14 }), layout: { visibility: 'none' },
-        paint: { 'fill-color': c.print[0], 'fill-outline-color': c.print[1] },
-      },
       {
         id: 'buildings', type: 'fill-extrusion', ...src('building', { minzoom: 14 }),
         filter: ['!=', ['get', 'hide_3d'], true],

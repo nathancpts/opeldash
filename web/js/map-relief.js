@@ -86,8 +86,13 @@ export class ReliefMap {
       this.#turnAt = null;
       this.#paintRoute(true);
     });
-    map.once('idle', () => this.cover.classList.add('off'));
-    map.on('load', () => this.cover.classList.add('off'));
+    const drawn = () => {
+      if (this.cover.classList.contains('off')) return;
+      this.cover.classList.add('off');
+      this.onDrawn?.();
+    };
+    map.once('idle', drawn);
+    map.once('load', drawn);
     for (const name of ['dragstart', 'zoomstart']) {
       map.on(name, (e) => {
         const two = (e.originalEvent?.touches?.length ?? 1) > 1;

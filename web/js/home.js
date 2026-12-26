@@ -54,7 +54,7 @@ export class Home {
       </div>
       <div class="space"></div>
       <div class="mapbar">
-        <span class="source glass"></span>
+        <button class="source glass" data-do="credits" aria-label="Sources de la carte">© <span>OpenStreetMap · OpenMapTiles · OpenFreeMap</span></button>
         <div class="mapbuttons">
           <button class="round back glass" data-do="recenter" aria-label="Recentrer sur la voiture" hidden>${icon('arrow', 25)}</button>
           <button class="round swap glass wide" data-do="swap"></button>
@@ -79,6 +79,7 @@ export class Home {
       back: $('.back'), swap: $('.swap'), cards: $('.cards'), bin: $('.bin'), dest: $('.dest'), speed: $('.speed'), kmh: $('.kmh'),
       unit: $('.unit'), sign: $('.sign'), ring: $('.ring svg'), points: $('.ring b'), tunes: $('.tunes'),
     };
+    map.onDrawn = () => this.credits();
     this.gauge = new Gauge($('.gauge'));
     this.cards = new DataCards(this.$.cards, (name) => this.do(name));
     this.panel = new MusicPanel(root, model);
@@ -103,6 +104,7 @@ export class Home {
       waze: () => model.openWaze(),
       retry: () => model.guide(model.nav.destination),
       recenter: () => model.emit('recenter'),
+      credits: () => this.credits(),
       swap: () => {
         model.settings.view = model.settings.view === '3d' ? '2d' : '3d';
         model.emit('recenter');
@@ -231,7 +233,7 @@ export class Home {
 
   refresh() {
     if (!this.size) return;
-    const { model, $: { note, demo, back, swap, source, cards } } = this;
+    const { model, $: { note, demo, back, swap, cards } } = this;
     const rooms = [model.music, model.cards, model.nav.active, model.demo, !!model.notice && this.narrow].join();
     show(note, !!model.notice);
     if (model.notice) text(note, model.notice);
@@ -247,7 +249,6 @@ export class Home {
     this.#tunes();
     this.#help();
 
-    text(source, '© OpenStreetMap · OpenMapTiles · OpenFreeMap');
     show(back, !model.following);
     // Le bouton annonce la vue qu'il va donner.
     const flat = model.settings.view === '2d';
@@ -257,6 +258,14 @@ export class Home {
     show(cards, model.cards);
     if (model.cards) this.cards.update(model);
     this.panel.refresh(this.narrow || model.music);
+  }
+
+  /** Sources de la carte : en entier quand elle apparaît, puis réduites à « © ». Un appui les montre à nouveau. */
+  credits() {
+    const { source } = this.$;
+    source.classList.remove('small');
+    clearTimeout(this.fold);
+    this.fold = setTimeout(() => source.classList.add('small'), 9000);
   }
 
   frame(dt) {

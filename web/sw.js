@@ -22,9 +22,9 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
-    for (const name of await caches.keys()) {
-      if (name.startsWith('opeldash-') && name !== APP && name !== TILES) await caches.delete(name);
-    }
+    // La version d'avant reste rangée : un écran déjà ouvert, en route, continue avec ses propres fichiers.
+    const past = (await caches.keys()).filter((n) => n.startsWith('opeldash-') && n !== APP && n !== TILES);
+    for (const name of past.slice(0, -1)) await caches.delete(name);
     await self.clients.claim();
   })());
 });
@@ -47,7 +47,7 @@ async function tile(request) {
 self.addEventListener('fetch', (e) => {
   const { request } = e, url = new URL(request.url);
   if (request.method !== 'GET') return;
-  // Les morceaux de carte 3D déjà vus restent sur l'iPad : tes trajets habituels marchent même sans réseau.
+  // Les morceaux de carte déjà vus restent sur l'iPad : tes trajets habituels marchent même sans réseau.
   if (url.hostname === 'tiles.openfreemap.org' && /\.pbf$/.test(url.pathname)) {
     e.respondWith(tile(request));
     return;
@@ -55,6 +55,6 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== location.origin || !FILES.length) return;
   e.respondWith((async () => {
     const kept = await (await caches.open(APP)).match(request, { ignoreSearch: true });
-    return kept ?? fetch(request);
+    return kept ?? await caches.match(request, { ignoreSearch: true }) ?? fetch(request);
   })());
 });
