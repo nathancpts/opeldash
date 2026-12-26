@@ -1,0 +1,147 @@
+// Itinéraires en voiture (serveur public Valhalla de FOSSGIS, données OpenStreetMap), avec des consignes en bon français.
+import { RouteLine, decodePolyline6, delta } from './geo.js';
+import { askValhalla } from './services.js';
+
+/** Nom de rue tel qu'on le dit : « Avenue Montaigne » devient « avenue Montaigne », « D 914 » devient « D914 ». */
+export function roadName(name) {
+  if (!name) return null;
+  const ref = name.match(/^([ANDMCE])\s?(\d+[A-Za-z]?)$/);
+  if (ref) return ref[1] + ref[2];
+  return name.replace(
+    /^(All[ée]e|Autoroute|Avenue|Boulevard|Chemin|Cité|Cours|Esplanade|Faubourg|Impasse|Montée|Passage|Place|Pont|Porte|Promenade|Quai|Rampe|Résidence|Rond-[Pp]oint|Route|Rue|Ruelle|Sentier|Square|Tunnel|Villa|Voie)s?\b/,
+    (w) => w.toLowerCase(),
+  );
+}
+
+const ORDER = ['', 'première', 'deuxième', 'troisième', 'quatrième', 'cinquième', 'sixième', 'septième', 'huitième'];
+
+/** Codes de manœuvre Valhalla : [dessin, phrase]. */
+const TURNS = {
+  9: ['slight-right', 'Serrez à droite'],
+  10: ['right', 'Tournez à droite'],
+  11: ['sharp-right', 'Tournez franchement à droite'],
+  12: ['uturn', 'Faites demi-tour'],
+  13: ['uturn', 'Faites demi-tour'],
+  14: ['sharp-left', 'Tournez franchement à gauche'],
+  15: ['left', 'Tournez à gauche'],
+  16: ['slight-left', 'Serrez à gauche'],
+  17: ['straight', 'Continuez tout droit sur la bretelle'],
+  18: ['slight-right', 'Prenez la bretelle à droite'],
+  19: ['slight-left', 'Prenez la bretelle à gauche'],
+  20: ['exit-right', 'Prenez la sortie à droite'],
+  21: ['exit-left', 'Prenez la sortie à gauche'],
+  23: ['slight-right', 'Restez à droite'],
+  24: ['slight-left', 'Restez à gauche'],
+  25: ['merge', 'Insérez-vous dans la circulation'],
+  26: ['roundabout', 'Au rond-point, continuez'],
+  27: ['straight', 'Sortez du rond-point'],
+  28: ['ferry', 'Prenez le ferry'],
+  37: ['merge', 'Insérez-vous à droite'],
+  38: ['merge', 'Insérez-vous à gauche'],
+};
+/** « Continuez tout droit » n'est pas une manœuvre : rien à faire, donc rien à annoncer. */
+const SILENT = new Set([0, 7, 8, 22, 29]);
+
+const texts = (list) => (list ?? []).map((e) => e.text).filter(Boolean);
+
+/** Transforme la réponse de Valhalla en itinéraire prêt à suivre. */
+export function readRoute(reply) {
+  const leg = reply?.trip?.legs?.[0];
+  if (!leg?.shape || !leg.maneuvers?.length) return null;
+  const line = new RouteLine(decodePolyline6(leg.shape));
+  if (line.points.length < 2) return null;
+  const steps = [];
+  leg.maneuvers.forEach((m, i) => {
+    const at = line.along(m.begin_shape_index ?? 0);
+    const sign = m.sign ?? {};
+    const next = leg.maneuvers[i + 1];
+    let road = roadName(m.street_names?.[0]);
+    if (m.type >= 1 && m.type <= 3) {
+      steps.push({ kind: 'depart', text: road ? `Partez sur ${article(road)}` : 'C’est parti', road, at });
+      return;
+    }
+    if (m.type >= 4 && m.type <= 6) {
+      const side = m.type === 5 ? ' sur votre droite' : m.type === 6 ? ' sur votre gauche' : '';
+      steps.push({ kind: 'arrive', text: `Vous arrivez à destination${side}`, road: null, at: line.length });
+      return;
+    }
+    if (SILENT.has(m.type)) return;
+    const [kind, phrase] = TURNS[m.type] ?? ['straight', (m.instruction ?? 'Continuez').replace(/\.$/, '')];
+    const step = { kind, text: phrase, road, at };
+    if (m.type === 26) {
+      const n = m.roundabout_exit_count;
+      if (n > 0) {
+        step.exit = n;
+        step.text = `Au rond-point, prenez la ${ORDER[n] ?? n + 'e'} sortie`;
+      }
+      // Angle entre l'entrée et la sortie, pour dessiner la flèche dans la vraie direction.
+      const out = next ? line.along(next.begin_shape_index ?? 0) : at;
+      step.turn = Math.round(delta(line.position(at - 14).bearing, line.position(out + 14).bearing));
+      // Le nom utile est celui de la rue prise à la sortie, pas celui du rond-point.
+      step.road = road = next?.type === 27 ? roadName(next.street_names?.[0]) : null;
+    }
+    const exit = texts(sign.exit_number_elements)[0];
+    if (exit && (m.type === 20 || m.type === 21)) step.text = `Prenez la sortie ${exit}${m.type === 20 ? ' à droite' : ' à gauche'}`;
+    const branch = texts(sign.exit_branch_elements)[0], toward = texts(sign.exit_toward_elements).slice(0, 2);
+    if (branch) step.road = roadName(branch);
+    if (toward.length) step.toward = toward.join(', ');
+    // Dans l'anneau, on garde le dessin du rond-point jusqu'à la sortie.
+    const ring = steps[steps.length - 1];
+    if (m.type === 27 && ring?.kind === 'roundabout') Object.assign(step, { kind: 'roundabout', turn: ring.turn, exit: ring.exit, leaving: true });
+    steps.push(step);
+  });
+  if (steps[steps.length - 1]?.kind !== 'arrive') {
+    steps.push({ kind: 'arrive', text: 'Vous arrivez à destination', road: null, at: line.length });
+  }
+  const s = reply.trip.summary ?? {};
+  return { line, steps, time: s.time ?? line.length / 12, tolls: !!s.has_toll, shape: leg.shape };
+}
+
+/** « avenue Montaigne » : « l’avenue Montaigne » ; « D914 » : « la D914 ». */
+export function article(road) {
+  if (/^[AE]\d/.test(road)) return 'l’' + road;
+  if (/^[NDMC]\d/.test(road)) return 'la ' + road;
+  const w = road.match(/^[^\s]+/)?.[0] ?? '';
+  if (/^(allée|autoroute|avenue|esplanade|impasse)$/i.test(w)) return 'l’' + road;
+  if (/^(rue|ruelle|route|place|cité|montée|promenade|rampe|résidence|villa|voie|porte)$/.test(w)) return 'la ' + road;
+  if (/^(boulevard|chemin|cours|faubourg|passage|pont|quai|rond-point|sentier|square|tunnel)$/.test(w)) return 'le ' + road;
+  return road;
+}
+
+/** Phrase complète pour la voix : « Tournez à gauche, place de l'Alma ». */
+export function sentence(step) {
+  const parts = [step.text];
+  if (step.road) parts.push(step.road);
+  if (step.toward) parts.push('direction ' + step.toward);
+  return parts.join(', ');
+}
+
+/** Ligne affichée sous la distance : ce qu'on lit sur les panneaux. */
+export const caption = (step) => step.road ?? (step.toward ? 'Direction ' + step.toward : step.text);
+
+const options = (avoidTolls) => ({ auto: { use_tolls: avoidTolls ? 0 : 0.5, use_highways: 1 } });
+const at = (p, course) => ({
+  lat: +p.lat.toFixed(6),
+  lon: +p.lon.toFixed(6),
+  ...(course === null || course === undefined ? {} : { heading: Math.round(course), heading_tolerance: 60 }),
+});
+
+export async function findRoute(from, to, { course = null, avoidTolls = false } = {}) {
+  return readRoute(await askValhalla('route', {
+    locations: [at(from, course), at(to)],
+    costing: 'auto',
+    costing_options: options(avoidTolls),
+    directions_options: { units: 'kilometers', language: 'fr-FR' },
+  }, 15000));
+}
+
+/** Durée seule, pour les boutons Maison et Travail (sans les bouchons). */
+export async function travelTime(from, to, avoidTolls) {
+  const r = await askValhalla('route', {
+    locations: [at(from), at(to)],
+    costing: 'auto',
+    costing_options: options(avoidTolls),
+    directions_options: { units: 'kilometers', directions_type: 'none' },
+  });
+  return r?.trip?.summary?.time ?? null;
+}

@@ -1,0 +1,200 @@
+// Guidage intégré : itinéraire, prochaine manœuvre, voix, recalcul si on quitte la route.
+import { Emitter, spoken, store } from './base.js';
+import { distance } from './geo.js';
+import { findRoute, sentence } from './route.js';
+
+const SHORT = {
+  left: 'à gauche', 'sharp-left': 'à gauche', 'slight-left': 'à gauche', 'exit-left': 'à gauche',
+  right: 'à droite', 'sharp-right': 'à droite', 'slight-right': 'à droite', 'exit-right': 'à droite',
+  roundabout: 'au rond-point', uturn: 'faites demi-tour', arrive: 'vous serez arrivé',
+};
+
+export class Navigator extends Emitter {
+  /** idle, computing, guiding, arrived, failed. */
+  phase = 'idle';
+  error = null;
+  destination = null;
+  route = null;
+  /** { step, next, distance, remaining, seconds, along, fraction } */
+  progress = null;
+
+  avoidTolls = false;
+  speaks = true;
+
+  #voice;
+  #keep;
+  #find;
+  #turn = 0;
+  #busy = false;
+  #said = new Set();
+  #off = 0;
+  #fix = null;
+
+  constructor(voice, { keep = true, find = findRoute } = {}) {
+    super();
+    this.#voice = voice;
+    this.#keep = keep;
+    this.#find = find;
+  }
+
+  get active() { return this.phase !== 'idle'; }
+
+  start(place, fix) {
+    this.stop();
+    this.destination = place;
+    if (!fix) {
+      this.#set('failed', 'Position GPS pas encore trouvée. Réessaie dans un instant.');
+      return;
+    }
+    this.#fix = fix;
+    if (this.#keep) store.set('going', { place, time: Date.now() });
+    this.#set('computing');
+    this.#compute(fix, false);
+  }
+
+  /** Itinéraire déjà connu : démonstration. */
+  startWith(place, route) {
+    this.stop();
+    this.destination = place;
+    this.#install(route, false);
+  }
+
+  /** Trajet en cours quand l'iPad a fermé l'appli il y a moins d'une heure. */
+  static pending(now = Date.now()) {
+    const g = store.get('going');
+    return g && now - g.time < 3600000 ? g.place : null;
+  }
+
+  stop() {
+    this.#turn++;
+    this.#busy = false;
+    this.#voice?.stop();
+    this.destination = this.route = this.progress = null;
+    this.#said.clear();
+    this.#off = 0;
+    if (this.#keep) store.remove('going');
+    this.#set('idle');
+  }
+
+  /** Position de la voiture recollée à la route, pour la carte. */
+  snapped(fix) {
+    if (this.phase !== 'guiding' || !this.progress || fix.accuracy > 60) return null;
+    const m = this.route.line.match(fix, { course: fix.course, near: this.progress.along });
+    return m && m.offset < 28 ? m : null;
+  }
+
+  update(fix) {
+    this.#fix = fix;
+    if (this.phase !== 'guiding') return;
+    const { line } = this.route;
+    const m = line.match(fix, { course: fix.course, near: this.progress?.along ?? null });
+    if (!m) return;
+    if (m.offset > Math.max(45, fix.accuracy * 1.4) && fix.accuracy < 50) {
+      if (++this.#off >= 3 && !this.#busy) this.#compute(fix, true);
+      return;
+    }
+    this.#off = 0;
+    const left = line.length - m.along;
+    if (left < 30 || (left < 120 && distance(fix, this.destination) < 35)) {
+      this.progress = null;
+      if (this.#keep) store.remove('going');
+      this.#set('arrived');
+      this.#say('Vous êtes arrivé');
+      return;
+    }
+    this.#apply(m.along);
+    this.#announce(fix.speed);
+    if (this.#keep && fix.time % 20000 < 1100) store.set('going', { place: this.destination, time: Date.now() });
+    this.emit('progress', this.progress);
+  }
+
+  #nextIndex(along) {
+    const { steps } = this.route;
+    const i = steps.findIndex((s) => s.at > along + 4 && s.kind !== 'depart');
+    return i < 0 ? steps.length - 1 : i;
+  }
+
+  #apply(along) {
+    const { steps, line, time } = this.route;
+    const i = this.#nextIndex(along), step = steps[i], after = steps[i + 1];
+    const remaining = Math.max(0, line.length - along);
+    this.progress = {
+      index: i,
+      step,
+      next: after && !after.leaving && after.at - step.at < 180 ? after : null,
+      distance: Math.max(0, step.at - along),
+      remaining,
+      seconds: (time * remaining) / Math.max(1, line.length),
+      along,
+      fraction: along / Math.max(1, line.length),
+    };
+  }
+
+  async #compute(fix, again) {
+    const turn = ++this.#turn;
+    this.#busy = true;
+    if (again) this.#say('Recalcul');
+    let route = null, offline = false;
+    try {
+      route = await this.#find(fix, this.destination, { course: fix.speed > 2 ? fix.course : null, avoidTolls: this.avoidTolls });
+    } catch (e) {
+      offline = !(e?.status >= 400 && e.status < 500);
+    }
+    if (turn !== this.#turn) return;
+    this.#busy = false;
+    this.#off = 0;
+    if (route) this.#install(route, again);
+    else if (!this.route) {
+      this.#set('failed', offline
+        ? 'Pas de réponse du calcul d’itinéraire. Vérifie la connexion et réessaie.'
+        : 'Aucune route trouvée vers cette adresse.');
+    }
+  }
+
+  #install(route, again) {
+    this.route = route;
+    this.#said.clear();
+    const m = this.#fix ? route.line.match(this.#fix, { course: this.#fix.course }) : null;
+    this.#apply(m?.along ?? 0);
+    this.phase = 'guiding';
+    this.emit('route', route);
+    this.emit('change');
+    const p = this.progress;
+    if (!again) this.#say(`C’est parti. ${spoken(p.distance)}, ${lower(sentence(p.step))}`);
+    else if (p.distance > 60) this.#say(`${spoken(p.distance)}, ${lower(sentence(p.step))}`);
+  }
+
+  // Plus on roule vite, plus on prévient tôt.
+  #announce(speed) {
+    const p = this.progress, { step, next } = p, i = p.index;
+    const far = Math.max(300, speed * 26), near = Math.max(90, speed * 11), now = Math.max(24, speed * 3.4);
+    const once = (tag, text) => {
+      if (this.#said.has(i + tag)) return;
+      this.#said.add(i + tag);
+      this.#say(text);
+    };
+    if (p.distance <= now) {
+      this.#said.add(i + 'near').add(i + 'far');
+      const then = next && SHORT[next.kind];
+      once('now', then ? `${sentence(step)}, puis ${then}` : sentence(step));
+    } else if (p.distance <= near) {
+      this.#said.add(i + 'far');
+      once('near', `${spoken(p.distance)}, ${lower(sentence(step))}`);
+    } else if (p.distance <= far && p.distance > near * 1.6) {
+      once('far', `${spoken(p.distance)}, ${lower(sentence(step))}`);
+    }
+  }
+
+  #say(text) {
+    if (this.speaks) this.#voice?.say(text);
+    this.emit('say', text);
+  }
+
+  #set(phase, error = null) {
+    this.phase = phase;
+    this.error = error;
+    this.emit('change');
+  }
+}
+
+const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);

@@ -1,0 +1,247 @@
+// Carte en relief : la vue suit la voiture, inclinée, orientée dans le sens de la marche, avec le tracé du guidage.
+import { clamp, delta, lerp, normalize } from './geo.js';
+import { mapImages, mapStyle } from './map-style.js';
+
+const PITCH = 62;
+/** Partie du tracé redessinée souvent, juste devant la voiture. */
+const NEAR = 2500;
+
+/** On voit plus loin quand on roule plus vite. */
+export const reliefZoom = (speed) => {
+  const t = clamp((speed * 3.6) / 130, 0, 1);
+  return lerp(17.15, 15.25, t * t * (3 - 2 * t));
+};
+
+const lineString = (coordinates) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } });
+const collection = (...features) => ({ type: 'FeatureCollection', features });
+
+export class ReliefMap {
+  following = true;
+  map = null;
+  #opening = null;
+  #active = false;
+  #ready = false;
+  #night = true;
+  #anchor = 0.6;
+  #size = { w: 0, h: 0 };
+  #view = { zoom: 16.8, bearing: 0, anchor: 0.6, room: 0 };
+  #room = 0;
+  #extra = 0;
+  #released = 0;
+  #glide = 0;
+  #seen = '';
+  #route = null;
+  #split = -1e9;
+  #trimmed = -1e9;
+  #turnAt = null;
+
+  constructor(root, car, puck, onFollow) {
+    this.root = root;
+    this.car = car;
+    this.puck = puck;
+    this.onFollow = onFollow;
+    root.innerHTML = '<div class="gl"></div><div class="cover"><p>Chargement de la carte 3D…</p></div>';
+    [this.gl, this.cover] = root.children;
+  }
+
+  /** Charge le moteur de carte (une seule fois). */
+  open() {
+    this.#opening ??= this.#create().catch((e) => {
+      this.#opening = null;
+      this.cover.firstElementChild.textContent = 'Carte 3D indisponible. Vérifie la connexion.';
+      throw e;
+    });
+    return this.#opening;
+  }
+
+  async #create() {
+    const { Map: MapGL } = await import('../vendor/maplibre-gl.mjs');
+    const here = this.car.here ?? { lat: 48.8566, lon: 2.3522 };
+    this.#view = { zoom: reliefZoom(this.car.speed), bearing: this.car.course, anchor: this.#anchor, room: this.#room };
+    const map = new MapGL({
+      container: this.gl,
+      style: mapStyle(this.#night),
+      center: [here.lon, here.lat],
+      zoom: this.#view.zoom,
+      bearing: this.#view.bearing,
+      pitch: PITCH,
+      maxPitch: 70,
+      attributionControl: false,
+      dragRotate: false,
+      pitchWithRotate: false,
+      fadeDuration: 180,
+      maxTileCacheSize: 160,
+    });
+    map.touchZoomRotate.enable({ around: 'center' });
+    map.touchZoomRotate.disableRotation();
+    map.touchPitch.disable();
+    map.doubleClickZoom.disable();
+    map.on('styleimagemissing', () => {});
+    map.on('style.load', () => {
+      mapImages(map, this.#night);
+      this.#ready = true;
+      this.#split = this.#trimmed = -1e9;
+      this.#turnAt = null;
+      this.#paintRoute(true);
+    });
+    map.once('idle', () => this.cover.classList.add('off'));
+    map.on('load', () => this.cover.classList.add('off'));
+    for (const name of ['dragstart', 'zoomstart']) {
+      map.on(name, (e) => {
+        const two = (e.originalEvent?.touches?.length ?? 1) > 1;
+        if (e.originalEvent && !(name === 'dragstart' && (two || this.#zooming))) this.#free(name);
+      });
+    }
+    for (const name of ['dragend', 'zoomend']) map.on(name, (e) => { if (e.originalEvent) this.#released = performance.now() / 1000; });
+    this.map = map;
+    return map;
+  }
+
+  show(on) {
+    if (this.#active === on) return;
+    this.#active = on;
+    this.root.hidden = !on;
+    if (!on) return;
+    this.#seen = '';
+    this.follow(true);
+    this.open().then(() => this.map.resize()).catch(() => {});
+  }
+
+  resize(w, h) {
+    this.#size = { w, h };
+    this.#seen = '';
+    this.map?.resize();
+  }
+
+  set anchor(v) { this.#anchor = v; }
+
+  /** Largeur libre à gauche du panneau musique. */
+  set free(v) { this.#room = this.#size.w - v; }
+
+  get landing() { return { x: this.#size.w / 2, y: this.#size.h * this.#anchor }; }
+
+  set night(v) {
+    if (this.#night === v) return;
+    this.#night = v;
+    if (!this.map) return;
+    this.#ready = false;
+    this.map.setStyle(mapStyle(v), { diff: false });
+  }
+
+  follow(now = false) {
+    this.#extra = 0;
+    if (this.following) return;
+    this.following = true;
+    this.onFollow(true);
+    if (now || !this.map || !this.car.here) return;
+    // Retour en douceur vers la voiture, puis le suivi image par image reprend.
+    this.#view = { zoom: reliefZoom(this.car.speed), bearing: this.car.course, anchor: this.#anchor, room: this.#room };
+    this.#glide = performance.now() / 1000 + 0.75;
+    this.map.easeTo({ ...this.#camera(), duration: 700, essential: true });
+  }
+
+  #free(kind) {
+    if (!this.following) return;
+    if (kind === 'zoomstart') {
+      // Deux doigts : le zoom change, mais la carte garde la voiture au centre.
+      const from = this.map.getZoom(), extra = this.#extra;
+      this.map.once('zoomend', () => {
+        this.#extra = clamp(extra + this.map.getZoom() - from, -4, 2.5);
+        this.#view.zoom = this.map.getZoom() - this.#extra;
+        this.#zooming = false;
+      });
+      this.#zooming = true;
+      return;
+    }
+    this.following = false;
+    this.onFollow(false);
+  }
+
+  #zooming = false;
+
+  #camera() {
+    const { here } = this.car, { h } = this.#size, v = this.#view;
+    // La marge du haut descend la voiture à la hauteur voulue sans déplacer la carte.
+    const top = Math.max(0, (2 * v.anchor - 1) * h), bottom = Math.max(0, (1 - 2 * v.anchor) * h);
+    return {
+      center: [here.lon, here.lat],
+      zoom: v.zoom + this.#extra,
+      bearing: v.bearing,
+      pitch: PITCH,
+      padding: { top, bottom, left: 0, right: Math.max(0, v.room) },
+    };
+  }
+
+  tick(now, dt) {
+    const { car, map } = this;
+    if (!this.#active || !map || !car.here) return;
+    if (!this.following && car.speed > 4 && now - this.#released > 12 && !map.isMoving()) this.follow();
+    if (this.following && now >= this.#glide && !this.#zooming) {
+      const v = this.#view;
+      v.zoom += (reliefZoom(car.speed) - v.zoom) * (1 - Math.exp(-dt / 1.6));
+      v.bearing = normalize(v.bearing + delta(v.bearing, car.course) * (1 - Math.exp(-dt / 0.6)));
+      v.anchor += (this.#anchor - v.anchor) * (1 - Math.exp(-dt / 0.25));
+      v.room += (this.#room - v.room) * (1 - Math.exp(-dt / 0.25));
+      const id = [car.here.lat.toFixed(7), car.here.lon.toFixed(7), v.zoom.toFixed(3), v.bearing.toFixed(2), v.anchor.toFixed(4), v.room.toFixed(1), this.#extra.toFixed(2)].join();
+      if (id !== this.#seen) {
+        this.#seen = id;
+        map.jumpTo(this.#camera());
+      }
+    }
+    const p = map.project([car.here.lon, car.here.lat]), { w, h } = this.#size;
+    if (p.x > -60 && p.x < w + 60 && p.y > -60 && p.y < h + 60) this.puck.place(p.x, p.y, delta(map.getBearing(), car.course), map.getPitch());
+    else this.puck.hide();
+    if (this.#route) this.#paintRoute(false);
+  }
+
+  // -------------------------------------------------------------- Tracé
+
+  set route(r) {
+    this.#route = r;
+    this.#split = this.#trimmed = -1e9;
+    this.#turnAt = null;
+    if (this.#ready) this.#paintRoute(true);
+  }
+
+  /** Prochaine manœuvre, dessinée en blanc sur la route. */
+  set step(s) {
+    if (s === this.#turnAt || !this.#ready) return;
+    this.#turnAt = s;
+    const { line } = this.#route ?? {};
+    if (!line || !s || s.kind === 'arrive') {
+      this.map.getSource('turn')?.setData(collection());
+      return;
+    }
+    const to = Math.min(line.length, s.at + (s.kind === 'roundabout' ? 46 : 32)), end = line.position(to);
+    this.map.getSource('turn')?.setData(collection(
+      lineString(line.slice(Math.max(0, s.at - 34), to)),
+      { type: 'Feature', properties: { bearing: line.position(to - 3).bearing }, geometry: { type: 'Point', coordinates: [end.lon, end.lat] } },
+    ));
+  }
+
+  /** La partie déjà parcourue disparaît derrière la voiture. */
+  #paintRoute(all) {
+    if (!this.#ready) return;
+    const set = (id, data) => this.map.getSource(id)?.setData(data);
+    const line = this.#route?.line;
+    if (!line) {
+      if (all) for (const id of ['far', 'near', 'turn', 'goal']) set(id, collection());
+      return;
+    }
+    const at = this.car.along ?? 0;
+    if (all) {
+      const end = line.points[line.points.length - 1];
+      set('goal', { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [end.lon, end.lat] } });
+    }
+    if (at < this.#split - NEAR || at > this.#split - 600) {
+      this.#split = Math.min(line.length, at + NEAR);
+      const rest = line.slice(this.#split, line.length);
+      set('far', rest.length > 1 ? lineString(rest) : collection());
+      this.#trimmed = -1e9;
+    }
+    if (Math.abs(at - this.#trimmed) < 3) return;
+    this.#trimmed = at;
+    const near = line.slice(at, this.#split);
+    set('near', near.length > 1 ? lineString(near) : collection());
+  }
+}

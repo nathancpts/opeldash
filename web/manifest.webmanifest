@@ -1,0 +1,18 @@
+{
+  "id": "./",
+  "name": "Opel Dash",
+  "short_name": "Opel Dash",
+  "description": "Tableau de bord de voiture pour iPad : vitesse, limitations, carte Waze, guidage et musique.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#06080c",
+  "theme_color": "#06080c",
+  "icons": [
+    { "src": "img/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "img/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "img/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

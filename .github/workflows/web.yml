@@ -1,0 +1,38 @@
+name: Publier l'appli iPad
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', 'web-tests/**', 'scripts/build-web.mjs', '.github/workflows/web.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Tester
+        run: node --test "web-tests/*.test.mjs"
+      - name: Préparer
+        run: node scripts/build-web.mjs dist "1.${{ github.run_number }}"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: pages
+        uses: actions/deploy-pages@v4

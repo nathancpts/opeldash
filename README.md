@@ -1,4 +1,51 @@
-# Opel Dash — tableau de bord tablette Android (v0.9)
+# Opel Dash
+
+Tableau de bord de voiture. Deux versions dans ce dépôt :
+
+- **`web/` : l'appli iPad**, en service. Elle s'installe depuis Safari, sans Mac, sans App Store et sans compte développeur :
+  **https://nathancpts.github.io/opeldash/**
+- `app/` : l'appli Android d'origine (v0.9), en pause. Son mode d'emploi est plus bas.
+
+## Appli iPad
+
+### Installer
+1. Ouvrir https://nathancpts.github.io/opeldash/ dans Safari, sur l'iPad.
+2. Bouton Partager, puis « Sur l'écran d'accueil », puis « Ajouter » (laisser « Ouvrir comme app web » activé).
+3. Ouvrir Opel Dash depuis l'écran d'accueil et toucher « Autoriser » quand l'iPad demande la position.
+
+Elle n'expire pas. Chaque envoi de code sur `main` qui touche `web/` publie une nouvelle version ; l'iPad la télécharge à
+l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jour affiche la version).
+
+### Ce qu'elle fait
+- Vitesse GPS lissée (rien à l'arrêt), limitation de la route, alerte rouge au-delà de la limite.
+- Carte Waze en direct qui suit la voiture, ou carte 3D avec les immeubles à leur vraie hauteur. Claire le jour, sombre la nuit.
+- Guidage au choix : dans Waze (avec les bouchons) ou dans Opel Dash (3D et voix, sans les bouchons).
+- Spotify (Premium) avec paroles synchronisées, prix des carburants, pluie des trois prochaines heures, trajet, altitude, roulis.
+- Fenêtre étroite à côté de Waze : la carte disparaît, le reste se range en colonne.
+- S'ouvre sans réseau, et garde les morceaux de carte 3D déjà vus.
+
+### Relier Spotify (une seule fois)
+1. https://developer.spotify.com/dashboard › Create app.
+2. Redirect URI : `https://nathancpts.github.io/opeldash/spotify.html`, cocher Web API, enregistrer.
+3. Copier le Client ID dans Opel Dash (panneau musique), puis « Se connecter à Spotify ».
+
+### Limites connues
+- En arrière-plan (Waze en plein écran, par exemple), l'iPad met l'appli en pause : pas de vitesse ni de trajet compté.
+- La carte Waze est leur module officiel pour les sites (developers.google.com/waze/iframe). Il n'est pas prévu pour tourner avec la
+  route : il reste orienté vers le nord. La position de la voiture est calculée d'après la mise en page de ce module, mesurée le
+  26/12/2026 ; si Waze la change, `HEADER` et `FOOTER` sont à reprendre dans `web/js/map-waze.js`.
+- Le guidage intégré ne connaît pas les bouchons (Valhalla, données OpenStreetMap).
+
+### Travailler dessus
+- `node --test "web-tests/*.test.mjs"` : tests de la logique.
+- `node scripts/build-web.mjs dist 1.0` : prépare le dossier publié.
+- `?banc` dans l'adresse donne accès à l'appli depuis la console (`od`), `?demo` lance la démonstration.
+- Services utilisés, gratuits et sans clé : OpenFreeMap, Valhalla (FOSSGIS), Géoplateforme de l'IGN, Photon, Open-Meteo,
+  data.economie.gouv.fr, LRCLIB. Composants et licences : `web/licences.txt`.
+
+---
+
+## Appli Android (v0.9, en pause)
 
 Accueil façon Tesla : carte en direct avec immeubles en 3D, claire le jour et sombre la nuit, vitesse précise, notifications de l'iPhone, musique, données moteur, écran de démarrage avec le logo.
 
