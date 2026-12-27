@@ -46,6 +46,8 @@ const chill = (t) => (Number.isFinite(t) ? 1 + clamp((15 - t) * 0.009, 0, 0.22) 
 /** Prix du kWh chez soi (tarif réglementé, option Base) et prix moyen d'une borne publique, quand rien d'autre n'est connu. */
 export const HOME_PRICE = 0.2;
 export const STREET_PRICE = 0.45;
+/** Prix habituel du litre, en attendant celui des stations d'à côté. */
+export const PUMP_PRICE = { e10: 1.8, sp98: 1.9, gazole: 1.7, e85: 0.85, gplc: 1.05 };
 /** Péage moyen d'une voiture, par kilomètre d'autoroute payante. */
 export const TOLL = 0.105;
 

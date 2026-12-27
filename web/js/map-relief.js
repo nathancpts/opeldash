@@ -37,8 +37,8 @@ export function between(a, b, q) {
   };
 }
 
-/** Vue qui montre tous ces points dans la place laissée libre. D'habitude un trajet : le départ en bas et l'arrivée en haut. */
-export function wholeRoute(points, { w, h }, padding, { up = bearing(points[0], points[points.length - 1]), pitch = 26, margin = 0.22, close = 16 } = {}) {
+/** Vue qui montre tous ces points dans la place laissée libre, le nord en haut comme sur n'importe quelle carte. */
+export function wholeRoute(points, { w, h }, padding, { up = 0, pitch = 0, margin = 0.22, close = 16 } = {}) {
   const t = (up * Math.PI) / 180, [s, c] = [Math.sin(t), Math.cos(t)];
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const p of points) {
@@ -407,7 +407,7 @@ export class ReliefMap {
     const { points, place } = this.#survey ?? {}, covered = place?.();
     if (!covered || !this.map) return;
     const { left = 0, bottom = 0, top = 0 } = covered, room = { top: Math.max(90, top + 50), right: 60, bottom: bottom + 34, left: left + 60 };
-    this.map.easeTo({ ...wholeRoute(points, this.#size, room, { up: 0, pitch: 0, margin: 0.03, close: 15.4 }), duration: calm() ? 0 : 900, essential: true });
+    this.map.easeTo({ ...wholeRoute(points, this.#size, room, { margin: 0.03, close: 15.4 }), duration: calm() ? 0 : 900, essential: true });
   }
 
   /** Routes dessinées à moins de 45 m d'une position : de quoi poser la voiture sur la bonne. */
@@ -446,9 +446,12 @@ export class ReliefMap {
     return this.#flat ? 0 : PITCH * t * t * (3 - 2 * t);
   }
 
+  /** De près, la carte tourne avec la voiture. De loin, le nord revient en haut : une ville ou un pays à l'envers ne se lit pas. */
+  #northAt(zoom, course) { return zoom < 12.6 ? 0 : course; }
+
   get #tilt() { return this.#tiltAt(this.#zoom + this.#extra); }
   get #zoom() { return reliefZoom(this.car.speed) - (this.#flat ? 0.25 : 0) + { near: 0.6, normal: 0, far: -0.75 }[this.#taste.zoom]; }
-  get #course() { return this.#taste.north ? 0 : this.car.ahead; }
+  get #course() { return this.#taste.north ? 0 : this.#northAt(this.#zoom + this.#extra, this.car.ahead); }
 
   /** Vue voulue, tout de suite. */
   #settle() {
@@ -597,8 +600,8 @@ export class ReliefMap {
       this.#shape();
       this.#glide(0.45);
     } else {
-      const pitch = this.#tiltAt(map.getZoom());
-      if (Math.abs(pitch - map.getPitch()) > 3) map.easeTo({ pitch, duration: 420, essential: true });
+      const pitch = this.#tiltAt(map.getZoom()), turned = map.getBearing(), course = this.#northAt(map.getZoom(), turned);
+      if (Math.abs(pitch - map.getPitch()) > 3 || Math.abs(delta(course, turned)) > 2) map.easeTo({ pitch, bearing: course, duration: 520, essential: true });
     }
     this.#report();
   }

@@ -31,7 +31,8 @@ export async function playBoot(root, { night, name, date = '', enter, quick = fa
       <div class="plate" style="border-radius:${S * 0.236}px"><img src="img/road.webp" alt=""><i class="sheen"></i><i class="rim"></i></div>
       ${quick ? '' : `<div class="lines">${window_(-60, BEND + 60)}${window_(BEND, 1100 - BEND)}</div><i class="spark" style="width:${S * 0.34}px;height:${S * 0.34}px;margin:${-S * 0.17}px"></i>`}
     </div><i class="flash"></i>
-    <p class="hello" style="top:${Math.min(H - 120, y0 + S * 1.085)}px"><b></b><span></span></p>`;
+    <p class="hello" style="top:${Math.min(H - 120, y0 + S * 1.085)}px"><b></b><span></span></p>
+    <p class="credit">Carte : © OpenStreetMap · OpenMapTiles · OpenFreeMap</p>`;
   const $ = (s) => root.querySelector(s), [ground, halo, stage, plate, sheen, flash, hello] = ['.ground', '.halo', '.stage', '.plate', '.sheen', '.flash', '.hello'].map($);
   const play = (node, frames, ms, { delay = 0, easing = 'linear' } = {}) => node.animate(frames, { duration: still ? 1 : ms, delay: still ? 0 : delay, easing, fill: 'both' });
 
@@ -85,6 +86,7 @@ export async function playBoot(root, { night, name, date = '', enter, quick = fa
   const dive = play(stage, [{ transform: 'scale(1)', opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0, offset: 0.86 }, { transform: 'scale(13)', opacity: 0 }], quick ? 780 : 1050, { easing: 'cubic-bezier(.6,0,.28,1)' });
   hello.animate([{ opacity: 0, transform: 'translateY(26px) scale(.96)' }], { duration: 170, easing: 'ease-in', fill: 'forwards' });
   play(halo, { opacity: [getComputedStyle(halo).opacity, 0] }, 420);
+  play($('.credit'), { opacity: [0.5, 0] }, 300);
   play(ground, { opacity: [1, 0] }, quick ? 380 : 520, { delay: quick ? 260 : 360, easing: 'ease-in-out' });
   await Promise.race([dive.finished, wait(1500)]);
   root.remove();

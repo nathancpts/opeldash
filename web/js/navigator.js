@@ -85,6 +85,15 @@ export class Navigator extends Emitter {
     this.#compute(fix, false);
   }
 
+  /** Départ sur une route déjà choisie dans la liste : elle s'installe telle quelle. */
+  begin(place, fix, route) {
+    this.stop();
+    this.destination = place;
+    this.#fix = fix;
+    if (this.#keep) store.set('going', { place, time: Date.now() });
+    this.#install(route, false);
+  }
+
   /** Itinéraire déjà connu : démonstration. */
   startWith(place, route) {
     this.stop();

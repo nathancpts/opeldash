@@ -99,9 +99,12 @@ export class Sheets {
       if (field && this.#search.near) this.#around(this.#search.near);
       else if (field) field.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    model.nav.on('progress', renew('stages', 'hazards')).on('change', () => ['stages', 'ways'].includes(this.#name) && model.nav.phase !== 'guiding' && this.close());
+    model.nav.on('progress', renew('stages', 'hazards')).on('change', () => ['stages', 'ways'].includes(this.#name) && !this.#leaving && model.nav.phase !== 'guiding' && this.close());
     // Route refaite pendant qu'on choisit (péages évités, route quittée) : les choix sont redemandés depuis ici.
-    model.on('route', (r) => { if (r && this.#name === 'ways' && !this.#choosing) this.#loadWays(); });
+    model.on('route', (r) => { if (r && this.#name === 'ways' && !this.#choosing && !this.#leaving) this.#loadWays(); });
+    model.settings.on('change', (key) => key.startsWith('avoid') && this.#leaving && this.#loadWays());
+    // La voiture démarre sans attendre : le trajet part tout seul, sur la route choisie.
+    model.gps.on('speed', () => this.#leaving && model.gps.kmh > 9 && this.#depart());
     this.checkup.on('change', renew('settings'));
     model.on('traffic', renew('settings'));
     model.spotify.on('link', renew('settings'));
@@ -143,12 +146,13 @@ export class Sheets {
     if (name === 'keep' || name === 'address') {
       if (['settings', 'destination', null].includes(from)) this.#origin = from; else if (from === 'place') this.#origin = 'destination';
     } else if (name !== 'place') this.#origin = null;
+    this.#resume = null;
     document.body.classList.add('sheeted');
     this.model.touch();
     const title = {
       destination: this.#stop ? 'Ajouter un arrêt' : 'Où va-t-on ?', address: arg?.pick ? { from: 'D’où pars-tu ?', to: 'Où vas-tu ?' }[arg.pick] ?? 'Quelle étape ?' : arg?.id in SLOTS ? `Adresse : ${SLOTS[arg.id].title}` : arg?.id ? 'Changer l’adresse' : 'Ajouter une adresse',
       keep: arg?.id ? 'Modifier l’adresse' : 'Enregistrer cette adresse', place: arg?.label ?? arg?.name, fuel: 'Énergie', garage: arg?.first ? 'Quelle est ta voiture ?' : 'Ta voiture', settings: 'Réglages',
-      noWaze: 'Waze ne s’est pas ouvert', voyage: 'Préparer un voyage', hazards: 'Sur ton trajet', stages: `Vers ${this.model.nameOf(this.model.nav.destination)}`, ways: 'Choisir la route',
+      noWaze: 'Waze ne s’est pas ouvert', voyage: 'Préparer un voyage', hazards: 'Sur ton trajet', stages: `Vers ${this.model.nameOf(this.model.nav.destination)}`, ways: arg?.to ? `Vers ${this.model.nameOf(arg.to)}` : 'Choisir la route',
     }[name];
     const search = name === 'destination' || name === 'address';
     if (name === 'settings' && arg) this.#room = arg;
@@ -158,7 +162,7 @@ export class Sheets {
     this.#unmap(name);
     if (search && !back) this.#search = { text: '', results: [], state: 'idle', turn: this.#search.turn + 1, timer: 0 };
     if (name === 'place') this.#look(arg, from);
-    const canReturn = (name === 'place' && this.#from) || arg?.pick || name === 'ways', field = search ? `<label class="field">${icon('search', '2.8rem', 2.6)}<input type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Chercher un lieu" value="${safe(this.#search.text)}">${CLEAR}</label>`
+    const canReturn = (name === 'place' && this.#from) || arg?.pick || (name === 'ways' && (!arg?.to || ['destination', 'place'].includes(from))), field = search ? `<label class="field">${icon('search', '2.8rem', 2.6)}<input type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Chercher un lieu" value="${safe(this.#search.text)}">${CLEAR}</label>`
       : name === 'keep' ? `<label class="field">${icon('tag', '2.6rem', 2.3)}<input type="text" name="label" data-case="words" enterkeyhint="done" maxlength="28" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Son nom : Maman, Salle de sport…" value="${safe(arg.label ?? '')}">${CLEAR}</label>`
       : name === 'garage' ? `<label class="field">${icon('car', '2.8rem', 2.3)}<input type="text" name="model" enterkeyhint="done" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Chercher : Sandero, Corsa, Renault 5…" value="">${CLEAR}</label>` : '';
     this.root.innerHTML = `<div class="scrim" data-close></div><section class="sheet glass ${name}" role="dialog" aria-label="${safe(title)}">
@@ -179,7 +183,7 @@ export class Sheets {
     }
     if (name === 'fuel') this.model.refuel();
     if (name === 'ways') {
-      this.#roads.list = [];
+      Object.assign(this.#roads, { list: [], chosen: null });
       this.#loadWays();
     }
     this.#fill();
@@ -205,6 +209,11 @@ export class Sheets {
 
   close() {
     if (!this.#name) return;
+    // Voiture choisie pendant qu'on comparait les routes : on y revient, avec les vrais prix.
+    if (this.#name === 'garage' && this.#resume) {
+      this.open('ways', this.#resume);
+      return;
+    }
     this.#name = null;
     this.#unmap();
     document.body.classList.remove('sheeted');
@@ -554,6 +563,8 @@ export class Sheets {
     document.body.classList.remove('mapped');
     this.#surveyed = '';
     this.model.emit('ways', null);
+    if (this.#sketched) this.model.emit('sketch', null);
+    this.#sketched = false;
     this.model.emit('pins', null);
   }
 
@@ -566,59 +577,93 @@ export class Sheets {
     this.root.querySelector('.pump.on')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
 
-  // -------------------------------------------------------------- Autres routes
+  // -------------------------------------------------------------- Choisir la route
 
-  #roads = { state: 'idle', list: [], turn: 0 };
+  /** `chosen` : la route touchée. Sans choix, c'est la plus rapide. `rest` : ce qu'on cherche encore. */
+  #roads = { state: 'idle', list: [], chosen: null, rest: null, turn: 0 };
   /** Vrai le temps que ta route s'installe : la liste ne se redemande pas pour autant. */
   #choosing = false;
+  /** Une route est dessinée sur la carte avant le départ. */
+  #sketched = false;
+  /** Choix de route laissé de côté, le temps de dire quelle est ta voiture. */
+  #resume = null;
+
+  /** Où l'on va, tant qu'on n'est pas parti. null en plein trajet. */
+  get #leaving() { return this.#name === 'ways' ? this.#arg?.to ?? null : null; }
 
   async #loadWays() {
-    const w = this.#roads, turn = ++w.turn;
-    w.state = 'busy';
+    const w = this.#roads, turn = ++w.turn, to = this.#leaving, still = () => turn === w.turn && this.#name === 'ways';
+    Object.assign(w, { state: 'busy', rest: null });
     this.#fill();
-    const list = await this.model.ways().catch(() => null);
-    if (turn !== w.turn || this.#name !== 'ways') return;
-    Object.assign(w, { state: list ? 'ready' : 'failed', list: list ?? [] });
-    this.#fill();
-    if (w.list.length) this.#trace();
+    const show = (list, state, rest = null) => {
+      if (!still()) return;
+      Object.assign(w, { list, state, rest });
+      if (to && list.length) {
+        const mine = list.find((x) => x.route === w.chosen) ?? list[0];
+        for (const x of list) x.now = x === mine;
+      }
+      this.#fill();
+      if (list.length) this.#trace();
+    };
+    try {
+      if (to) await this.model.options(to, (list, rest) => show(list, 'ready', rest)); else show(await this.model.ways(), 'ready');
+    } catch {
+      show([], 'failed');
+    }
   }
 
   #ways(body) {
-    const { model } = this, { settings: s, time, garage } = model, { state, list } = this.#roads;
+    const { model } = this, { settings: s, time, garage } = model, { state, list, rest } = this.#roads, to = this.#leaving;
     document.body.classList.add('mapped');
     this.#mapped = 'ways';
     this.root.querySelector('.via').innerHTML = `<div class="chips"><span>Éviter</span>${[['avoidTolls', 'Péages'], ['avoidHighways', 'Autoroutes'], ['avoidFerries', 'Ferries']].map(([k, t]) => `<button data-toggle="${k}" class="${s[k] ? 'on' : ''}" aria-pressed="${s[k]}">${t}</button>`).join('')}</div>`;
-    const least = (of) => Math.min(...list.map(of)), fast = least((w) => w.seconds), quick = list.find((w) => w.seconds === fast), short = least((w) => w.meters), price = (w) => (w.fare ? w.fare.euros + w.fare.tolls : NaN), cheap = least(price), several = list.length > 1;
+    const least = (of) => Math.min(...list.map(of)), fast = least((w) => w.seconds), quick = list.find((w) => w.seconds === fast), short = least((w) => w.meters), price = (w) => (w.fare ? w.fare.euros + w.fare.tolls : NaN), cheap = least(price), several = list.length > 1, paying = list.some((w) => w.tolls);
+    const spent = garage.electric ? 'de recharge' : { gazole: 'de gazole', e85: 'd’E85', gplc: 'de GPL' }[s.fuel] ?? 'd’essence';
     const row = (w, i) => {
       const tags = [several && w.seconds === fast ? 'La plus rapide' : '', several && w.meters === short && w.meters < quick.meters - Math.max(500, quick.meters * 0.04) ? 'La plus courte' : '', several && price(w) === cheap && list.some((x) => price(x) - cheap > 1) ? 'La moins chère' : ''].filter(Boolean);
-      const cost = [w.tolls ? (w.fare?.tolls >= 0.5 ? `${money(w.fare.tolls)} de péage` : 'Avec péage') : list.some((x) => x.tolls) ? 'Sans péage' : '', w.fare ? `${money(w.fare.euros)} ${garage.electric ? 'de recharge' : 'de carburant'}` : '', w.delay >= 60 ? `dont ${duration(w.delay)} de bouchons` : ''].filter(Boolean).join(' · ');
-      return `<div class="line road1 ${w.now ? 'on' : ''}" role="button" data-way="${i}"><span class="dot ${w.now ? 'c-blue' : 'c-grey'}">${icon(w.now ? 'check' : 'route', '2.6rem', w.now ? 3 : 2.3)}</span><div class="txt"><b class="wide">${duration(w.seconds)}<small>arrivée ${clock(time + w.seconds * 1000)} · ${written(w.meters)}</small></b>
-        ${w.route.via?.length ? `<span class="wrap">par ${safe(w.route.via.map(article).join(' et '))}</span>` : ''}${tags.length || cost ? `<span class="wrap">${tags.length ? `<em>${tags.join(', ')}</em>${cost ? ' · ' : ''}` : ''}${cost}</span>` : ''}</div><span class="far">${w.seconds - fast >= 60 ? `+${duration(w.seconds - fast)}` : ''}</span></div>`;
+      const { fare: f } = w, note = [tags.length ? `<em>${tags.join(', ')}</em>` : w.seconds - fast >= 60 ? `+${duration(w.seconds - fast)}` : '', w.delay >= 60 ? `<i>${duration(w.delay)} de bouchons</i>` : ''].filter(Boolean).join(' · ');
+      const cost = !f ? '' : `<span class="cost"><b class="wide">${f.guess ? '≈ ' : ''}${money(price(w))}</b>${f.tolls >= 0.5 ? `<small>${money(f.euros)} ${spent}</small><small>${money(f.tolls)} de péage</small>` : `<small>${spent}</small>${paying ? `<small>${w.tolls ? 'avec péage' : 'sans péage'}</small>` : ''}`}</span>`;
+      return `<div class="line road1 ${w.now ? 'on' : ''}" role="button" data-way="${i}"><span class="dot ${w.now ? 'c-blue' : 'c-grey'}">${icon(w.now ? 'check' : 'route', '2.6rem', w.now ? 3 : 2.3)}</span><div class="txt"><b class="wide">${duration(w.seconds)}<small>arrivée ${clock(time + w.seconds * 1000)}</small></b>
+        <span class="wrap">${written(w.meters)}${w.route.via?.length ? ` par ${safe(w.route.via.map(article).join(' et '))}` : ''}</span>${note ? `<span class="wrap">${note}</span>` : ''}</div>${cost}</div>`;
     };
-    body.innerHTML = list.length ? `<div class="group ${state === 'busy' ? 'fresh' : ''}">${list.map(row).join('')}</div>${several ? '' : '<p class="foot">Pas d’autre route intéressante pour ce trajet.</p>'}`
-      : `<div class="empty">${state === 'failed' ? 'Pas de réponse. La recherche repart dès que la connexion revient' : 'Recherche des autres routes…'}</div>`;
+    const guess = list.some((w) => w.fare?.guess) && !garage.known ? `<div class="group"><div class="line" role="button" data-car><span class="dot c-green">${icon('car', '2.6rem', 2.3)}</span><div class="txt"><b class="cut">Choisis ta voiture</b><span class="wrap">Pour l’instant, ces prix sont ceux d’une essence moyenne</span></div></div></div>` : '';
+    body.innerHTML = list.length ? `<div class="group ${state === 'busy' ? 'fresh' : ''}">${list.map(row).join('')}</div>${rest ? `<p class="foot">${icon('loader-circle', '1.8rem', 2.4).replace('class="', 'class="spin ')} Recherche d’une route ${rest}…</p>` : several ? '' : '<p class="foot">Pas d’autre route intéressante pour ce trajet.</p>'}${guess}`
+      : `<div class="empty">${state === 'failed' ? 'Pas de réponse du calcul d’itinéraire<button class="main-button" data-again>Réessayer</button>' : state === 'ready' ? 'Aucune route trouvée vers cette adresse' : 'Recherche des meilleures routes…'}</div>`;
     const sheet = body.parentElement;
-    if (!sheet.querySelector(':scope > .acts')) sheet.insertAdjacentHTML('beforeend', '<div class="acts"><button class="main-button go-blue" data-close style="grid-column:1/-1">C’est bon</button></div>');
+    if (!sheet.querySelector(':scope > .acts')) sheet.insertAdjacentHTML('beforeend', `<div class="acts">${to ? `<button class="main-button go-blue" data-depart style="grid-column:1/-1">${icon('navigation', '2.4rem', 2.4)}Démarrer</button>` : '<button class="main-button go-blue" data-close style="grid-column:1/-1">C’est bon</button>'}</div>`);
   }
 
   /** Les routes sur la carte : la tienne en couleur, les autres en gris, et la durée de chacune là où elle passe seule. */
   #trace(frame = true) {
-    const { model } = this, { list } = this.#roads, from = (w) => (w.now ? model.nav.progress?.along ?? 0 : 0);
+    const { model } = this, { list } = this.#roads, along = this.#leaving ? 0 : model.nav.progress?.along ?? 0, from = (w) => (w.now ? along : 0);
+    if (this.#leaving) {
+      this.#sketched = true;
+      model.emit('sketch', list.find((w) => w.now).route);
+    }
     model.emit('ways', list.flatMap((w, i) => (w.now ? [] : [{ id: 'w' + i, line: w.route.line }])));
     model.emit('pins', list.map((w, i) => ({ id: 'w' + i, ...apart(w.route.line, from(w), list.filter((x) => x !== w).map((x) => x.route.line)), label: duration(w.seconds), look: w.now ? 'on' : 'plain', rank: w.now ? -1 : i })));
     if (frame) this.#frame(list.flatMap(({ route: { line } }, k) => Array.from({ length: 41 }, (_, i) => line.position(from(list[k]) + ((line.length - from(list[k])) * i) / 40))));
   }
 
-  /** Route touchée, dans la liste ou sur la carte : c'est elle qu'on suit, tout de suite. On peut encore changer d'avis. */
+  /** Route touchée, dans la liste ou sur la carte : c'est la tienne. En plein trajet, on la suit tout de suite. On peut encore changer d'avis. */
   #take(i) {
     const { list } = this.#roads, w = list[i];
     if (!w || w.now) return;
-    this.#choosing = true;
-    this.model.nav.choose(w.route);
-    this.#choosing = false;
+    this.#roads.chosen = w.route;
+    if (!this.#leaving) {
+      this.#choosing = true;
+      this.model.nav.choose(w.route);
+      this.#choosing = false;
+    }
     for (const x of list) x.now = x === w;
     this.#fill();
     this.#trace(false);
+  }
+
+  /** « Démarrer ». Sans réponse encore, le trajet part comme d'habitude, sur la meilleure route trouvée. */
+  #depart() {
+    const to = this.#leaving, mine = this.#roads.list.find((w) => w.now);
+    if (to) this.model.depart(to, mine?.route ?? null);
   }
 
   // -------------------------------------------------------------- Ta voiture
@@ -799,11 +844,12 @@ export class Sheets {
       this.close();
       model.onward(true);
     } else if (hit('ways')) this.open('ways');
+    else if (hit('depart')) this.#depart();
+    else if (hit('again')) this.#loadWays();
     else if ((b = hit('way'))) this.#take(+b.dataset.way);
     else if ((b = hit('near'))) this.#around(b.dataset.near);
     else if (hit('voice')) {
-      settings.voice = !settings.voice;
-      model.say(settings.voice ? 'La voix te guide à nouveau' : 'Voix coupée : les consignes restent à l’écran');
+      model.mute();
     } else if (hit('repeat')) {
       if (!model.nav.repeat()) model.say('Rien à répéter pour l’instant');
     } else if (hit('tell')) this.#tell();
@@ -813,7 +859,7 @@ export class Sheets {
       model.emit('overview');
     }
     else if (hit('return')) {
-      if (this.#name === 'ways') this.open('stages', null, { back: true });
+      if (this.#name === 'ways' && !this.#leaving) this.open('stages', null, { back: true });
       else if (this.#arg?.pick) this.open('voyage', null, { back: true }); else this.open('destination', null, { back: true });
     } else if ((b = hit('drop-step'))) {
       this.#step = null;
@@ -926,8 +972,11 @@ export class Sheets {
     } else if (hit('full')) {
       model.fill(1);
       model.say(model.garage.electric ? 'Batterie pleine' : 'Réservoir plein');
-    } else if (hit('car')) this.open('garage');
-    else if (hit('later')) {
+    } else if (hit('car')) {
+      const from = this.#leaving && this.#arg;
+      this.open('garage');
+      this.#resume = from;
+    } else if (hit('later')) {
       this.close();
       model.say('Quand tu veux : Réglages › Trajet › Ta voiture', 6000);
     } else if ((b = hit('engine'))) {
@@ -1032,6 +1081,7 @@ const ROOMS = {
     title: 'Trajet', icon: 'navigation', color: 'c-violet',
     view: (u, m) => `<h3>Guidage</h3><div class="group">
       ${u.row('route', 'c-violet', 'Guidage', m.settings.guidance === 'waze' ? 'Waze s’ouvre en plein écran' : 'Sur cet écran, avec la carte', u.pick('guidance', [['opel', 'Opel Dash'], ['waze', 'Waze']]))}
+      ${m.settings.guidance === 'opel' ? u.row('split', 'c-blue', 'Choisir la route avant de partir', 'Plusieurs routes et leur prix. En roulant, le trajet part tout de suite', u.toggle('choose')) : ''}
 </div>
       <h3>Voix</h3><div class="group">
       ${u.row('volume-2', 'c-teal', 'Consignes à voix haute', '', u.toggle('voice'))}
@@ -1086,7 +1136,7 @@ const ROOMS = {
         ${u.row('cars', 'c-red', 'Bouchons', '', u.toggle('jams'))}
         ${u.row('construction', 'c-amber', 'Travaux', '', u.toggle('works'))}
         ${u.row('cloud-lightning', 'c-violet', 'Pluie, verglas, brouillard, vent', '', u.toggle('weather'))}
-        ${u.row('volume-2', 'c-teal', 'Dire les alertes à voix haute', '', u.toggle('alertVoice'))}</div>`;
+        ${u.row('volume-2', 'c-teal', 'Dire les alertes à voix haute', m.settings.voice ? '' : 'La voix du GPS est coupée en ce moment', u.toggle('alertVoice'))}</div>`;
     },
   },
   look: {

@@ -68,10 +68,7 @@ const glass = () => document.body.classList.toggle('liquid', liquid.working && m
 liquid.source = () => (home.narrow ? [] : home.panes);
 liquid.on = model.settings.liquid;
 liquid.onChange = glass;
-map.onDrawn = () => {
-  home.credits();
-  glass();
-};
+map.onDrawn = glass;
 
 /** Réglages qui changent la carte ou l'écran. */
 function apply(key) {
@@ -123,6 +120,8 @@ setTimeout(() => {
 
 model.on('recenter', () => map.follow());
 model.on('route', (r) => { map.route = r; });
+// Route choisie dans la liste, avant de partir. null : on revient au trajet en cours, s'il y en a un.
+model.on('sketch', (r) => { map.route = r ?? model.nav.route; });
 model.on('preview', () => map.preview());
 model.on('overview', () => map.preview({ asked: true, along: model.nav.progress?.along ?? 0 }));
 model.on('pins', (list) => { map.pins = list; });

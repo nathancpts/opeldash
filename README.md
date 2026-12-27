@@ -32,7 +32,8 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
   heure d'arrivée avec les bouchons. Une seule alerte à la fois, puis elle s'efface. Météo dangereuse et rappel de pause, sans clé.
 - Guidage au choix : dans Opel Dash (tracé et voix) ou dans l'appli Waze. Un toucher sur la manœuvre ouvre les étapes : ajouter un arrêt, tout voir, arrêter,
   autres routes, couper la voix, répéter la consigne, envoyer son heure d'arrivée.
-- Autres routes : jusqu'à trois itinéraires, côte à côte sur la carte, avec durée, bouchons, péage et carburant. On touche celui qu'on préfère.
+- Avant de partir : jusqu'à quatre itinéraires, côte à côte sur la carte, avec durée, arrivée, bouchons, prix en carburant ou en recharge, et péage.
+  On touche celui qu'on préfère, puis « Démarrer ». En roulant, le trajet part tout de suite ; « Autres routes » reste sous la main.
   « Éviter » (péages, autoroutes, ferries) s'applique tout de suite, même en plein trajet, ou dès que le réseau revient.
 - À proximité : parkings, restaurants, boulangeries, courses, toilettes, pharmacies, distributeurs, aires, hôtels, garages, lavage, hôpitaux. Autour de la
   voiture ; sur la route, avec le vrai détour, quand on ajoute un arrêt ; près de l'arrivée pour se garer. Ouvert ou fermé quand OpenStreetMap le sait.

@@ -51,7 +51,6 @@ export class Home {
       <div class="space"></div>
       <div class="mapbar">
         <div class="left">
-          <button class="source glass" data-do="credits" aria-label="Sources de la carte">© <span>OpenStreetMap · OpenMapTiles · OpenFreeMap</span></button>
           <div class="demo glass" hidden>Démonstration <button data-do="stopDemo">Arrêter</button></div>
           <button class="brief glass" data-do="overview" aria-label="Voir tout le trajet" hidden><b class="wide"></b><span></span></button>
         </div>
@@ -59,6 +58,7 @@ export class Home {
           <button class="back" data-do="recenter" hidden>${icon('arrow', '2.3rem')}Recentrer</button>
           <button class="round glass find" data-do="search" aria-label="Chercher une destination" hidden>${icon('search', '2.7rem', 2.5)}</button>
           <button class="round hazards" data-do="hazards" aria-label="Alertes sur le trajet" hidden>${icon('triangle-alert', '2.9rem', 2.4)}<b></b></button>
+          <button class="round glass mute" data-do="mute" hidden></button>
           <button class="energy glass" data-do="fuel" aria-label="Énergie : stations et prix autour de toi"><span></span><b class="wide"></b></button>
           <button class="seg glass" data-do="swap" aria-label="Changer la vue de la carte"><b class="wide">2D</b><b class="wide">3D</b></button>
         </div>
@@ -75,8 +75,8 @@ export class Home {
       </section>`;
     const $ = (s) => root.querySelector(s);
     this.$ = {
-      card: $('.turncard'), time: $('.time'), sky: $('.sky'), alert: $('.alert'), demo: $('.demo'), help: $('.help'), note: $('.note'), source: $('.source'),
-      back: $('.back'), energy: $('.energy'), seg: $('.seg'), find: $('.find'), brief: $('.brief'), clock: $('.clock'), hazards: $('.hazards'), cards: $('.cards'), dock: $('.dock'), dest: $('.dest'), speed: $('.speed'), kmh: $('.kmh'),
+      card: $('.turncard'), time: $('.time'), sky: $('.sky'), alert: $('.alert'), demo: $('.demo'), help: $('.help'), note: $('.note'),
+      back: $('.back'), energy: $('.energy'), seg: $('.seg'), find: $('.find'), brief: $('.brief'), clock: $('.clock'), hazards: $('.hazards'), mute: $('.mute'), cards: $('.cards'), dock: $('.dock'), dest: $('.dest'), speed: $('.speed'), kmh: $('.kmh'),
       unit: $('.unit'), sign: $('.sign'), ring: $('.ring svg'), points: $('.ring b'), tunes: $('.tunes'),
     };
     this.gauge = new Gauge($('.gauge'));
@@ -111,7 +111,7 @@ export class Home {
       recenter: () => model.emit('recenter'),
       overview: () => model.emit('overview'),
       steps: () => model.nav.phase === 'guiding' && model.emit('sheet', 'stages'),
-      credits: () => this.credits(),
+      mute: () => model.mute(),
       swap: () => {
         model.settings.view = model.settings.view === '3d' ? '2d' : '3d';
         model.emit('recenter');
@@ -145,7 +145,7 @@ export class Home {
 
   /** Les blocs arrivent chacun de son bord, l'un après l'autre, et le compteur fait son balayage. */
   enter() {
-    const { root, $: { dest, speed, tunes, seg, source, card, dock }, size: { h, unit } } = this, down = h - dock.getBoundingClientRect().top + 2 * unit;
+    const { root, $: { dest, speed, tunes, seg, card, dock }, size: { h, unit } } = this, down = h - dock.getBoundingClientRect().top + 2 * unit;
     root.style.transition = 'none';
     root.style.opacity = '';
     this.awake = true;
@@ -156,7 +156,6 @@ export class Home {
     arrive(root.querySelector('.clock'), { y: -12 * unit, s: 0.94 }, { time: 0.7, bounce: 0.2, delay: at + 130, fade: 0 });
     if (!card.hidden) arrive(card, { x: -50 * unit }, { time: 0.7, bounce: 0.16, delay: at + 60, fade: 0 });
     for (const n of [seg, this.$.energy]) arrive(n, { x: 18 * unit }, { time: 0.6, bounce: 0.22, delay: at + 330, fade: 0 });
-    arrive(source, { x: -38 * unit }, { time: 0.6, bounce: 0.1, delay: at + 420, fade: 0 });
     setTimeout(() => this.gauge.sweep(), at + 380);
   }
 
@@ -278,7 +277,7 @@ export class Home {
     root.style.setProperty('--dock', dock + 'px');
     const room = pane ? 43 * unit + gap : 0, high = pane || alone ? free : Math.min(47 * unit, free - (keys ? (guiding ? 44.5 : 38.5) : 44) * unit);
     root.style.setProperty('--music', high + 'px');
-    this.map.frame = { top: top + (guiding ? 17 : 9) * unit, bottom: bottom + dock + (desk ? high + gap : 0) + rest + 4 * unit };
+    this.map.frame = { top: top + (guiding ? 17 : 9) * unit, bottom: bottom + dock + (desk ? high + gap : 0) + rest + 8.6 * unit };
     this.$.dock.style.paddingRight = pane ? room + 'px' : '';
     this.panel.fit({ embedded: false, bare: false });
     // La voiture reste au milieu de la partie libre de la carte.
@@ -305,7 +304,7 @@ export class Home {
 
   refresh() {
     if (!this.size) return;
-    const { model, $: { note, demo, back, seg, hazards, cards } } = this;
+    const { model, $: { note, demo, back, seg, hazards, mute, cards } } = this;
     const cruise = model.cruise && !this.narrow && !model.music && !model.cards, rooms = [cruise, model.music, model.cards, model.nav.phase, !!model.demo, model.settings.widgets, !!model.nav.progress?.next, !!model.weather.now].join();
     const front = document.body.classList.contains('sheeted');
     present(note, !!model.notice && !front, UP);
@@ -329,6 +328,12 @@ export class Home {
     const ahead = model.nav.phase === 'guiding' ? model.alerts.ahead.length : 0;
     present(hazards, ahead > 0, SMALL);
     if (ahead) text(hazards.lastElementChild, String(ahead));
+    // La voix du GPS se coupe et se remet d'un toucher, pendant tout le trajet.
+    const { voice } = model.settings;
+    present(mute, model.nav.phase === 'guiding', SMALL);
+    html(mute, String(voice), () => icon(voice ? 'volume-2' : 'volume-x', '2.9rem', 2.3));
+    mute.classList.toggle('off', !voice);
+    if (mute.ariaLabel !== (voice ? 'Couper la voix du GPS' : 'Remettre la voix du GPS')) mute.ariaLabel = voice ? 'Couper la voix du GPS' : 'Remettre la voix du GPS';
 
     if ((this.desk || this.low) && model.nav.progress) {
       const { seconds } = model.arrival;
@@ -375,8 +380,8 @@ export class Home {
 
   /** Changement de disposition : les blocs glissent, et la musique sort de sa pochette ou y rentre. */
   #rearrange(apply, music) {
-    const { dest, speed, tunes, clock: time, seg, source, back, hazards, energy } = this.$, panel = this.panel.el, from = tunes.getBoundingClientRect();
-    glide([dest, speed, tunes, time, seg, energy, source, back, hazards, this.$.card].filter((n) => n.offsetWidth), apply);
+    const { dest, speed, tunes, clock: time, seg, back, hazards, energy, mute } = this.$, panel = this.panel.el, from = tunes.getBoundingClientRect();
+    glide([dest, speed, tunes, time, seg, energy, back, hazards, mute, this.$.card].filter((n) => n.offsetWidth), apply);
     if (music === null) return;
     this.going?.cancel();
     this.going = null;
@@ -391,14 +396,6 @@ export class Home {
       this.panel.refresh(this.model.music);
       out.cancel();
     }, () => {});
-  }
-
-  /** Sources de la carte : en entier quand elle apparaît, puis réduites à « © ». Un appui les montre à nouveau. */
-  credits() {
-    const { source } = this.$;
-    source.classList.remove('small');
-    clearTimeout(this.fold);
-    this.fold = setTimeout(() => source.classList.add('small'), 9000);
   }
 
   frame(dt) {

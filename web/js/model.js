@@ -6,7 +6,7 @@ import { CARDS } from './cards.js';
 import { ChargeService, choose } from './charge.js';
 import { Chime } from './chime.js';
 import { GAUGES } from './draw.js';
-import { Garage, HOME_PRICE, isCity, RESERVE, STREET_PRICE, TOLL, money } from './garage.js';
+import { Garage, HOME_PRICE, isCity, RESERVE, STREET_PRICE, TOLL, PUMP_PRICE, money } from './garage.js';
 import { distance } from './geo.js';
 import { LocationService } from './location.js';
 import { LyricsService } from './lyrics.js';
@@ -16,7 +16,7 @@ import { gained } from './phrases.js';
 import { PlaceDetails } from './details.js';
 import { PlaceStore, called, wazeApp } from './places.js';
 import { RoadMatcher } from './roads.js';
-import { travelTime } from './route.js';
+import { alike, findRoute, findRoutes, noWay, travelTime } from './route.js';
 import { FUELS, FuelService, LimitService, WeatherService } from './services.js';
 import { BODIES, PAINTS } from './vehicle.js';
 import { SpotifyService } from './spotify.js';
@@ -66,6 +66,8 @@ const SETTINGS = {
   avoidHighways: NO,
   avoidFerries: NO,
   voice: YES,
+  // Avant de partir : plusieurs routes, et ce que chacune coûte
+  choose: YES,
   // La musique joue dans Opel Dash, ou dans l'appli Spotify
   player: ['opel', ['opel', 'spotify']],
   // Pendant une consigne, la musique continue ou se met en pause
@@ -360,12 +362,15 @@ export class Model extends Emitter {
     return settings.socket === 'home' ? HOME_PRICE : middle(choose(charge.stations, settings).slice(0, 9).map((s) => s.price)) ?? STREET_PRICE;
   }
 
-  /** Ce que coûte un trajet : { need, unit, euros, tolls }. Rien tant que la voiture ou le prix du jour ne sont pas connus. */
+  /**
+   * Ce que coûte un trajet : { need, unit, euros, tolls, guess }. `guess` : la voiture n'est pas encore choisie, c'est le prix d'une essence
+   * moyenne, ou le prix du jour n'est pas encore arrivé.
+   */
   fare({ meters, seconds, paying = 0 }) {
-    const { garage, unitPrice } = this;
-    if (!garage.known || unitPrice === null || !(meters > 0)) return null;
+    const { garage, settings } = this, today = this.unitPrice, each = today ?? PUMP_PRICE[settings.fuel];
+    if (!(meters > 0)) return null;
     const need = garage.need({ meters, seconds }, this.weather.now?.temperature);
-    return { need, unit: garage.unit, euros: need * unitPrice, tolls: (paying / 1000) * TOLL };
+    return { need, unit: garage.unit, euros: need * each, tolls: (paying / 1000) * TOLL, guess: !garage.known || today === null };
   }
 
   /** De quoi chercher où s'arrêter sur ce tracé. `left` : ce que contient la voiture, en litres ou en kWh, à `along` mètres du départ. */
@@ -628,8 +633,8 @@ export class Model extends Emitter {
       this.#hush();
     } else if (!this.demo) this.#advise(route, again);
     // À l'arrêt, on montre d'abord tout le trajet. En roulant, la prochaine consigne passe avant le spectacle.
-    if (route && !again && this.gps.kmh < 15) this.emit('preview');
-    if (route && !again && !this.demo) this.#quote(route);
+    if (route && !again && !this.#picked && this.gps.kmh < 15) this.emit('preview');
+    if (route && !again && !this.#picked && !this.demo) this.#quote(route);
     if (route && !this.demo) this.traffic.update(this.here, { line: route.line, along: this.nav.progress?.along ?? 0, rush: true });
   }
 
@@ -809,15 +814,42 @@ export class Model extends Emitter {
   async ways() {
     const { nav } = this, found = await nav.choices(), { route: mine, progress: p } = nav, a = this.arrival;
     if (!mine || !p || !a) return [];
-    const list = found.map((route) => {
-      const delay = delayAhead(placeOnRoute(this.traffic.incidents, route.line), 0), meters = route.line.length;
-      return { route, delay, meters, seconds: route.time + delay, tolls: route.tolls, fare: this.fare({ meters, seconds: route.time, paying: route.paying }), now: false };
-    });
+    const list = found.map((route) => this.#weigh(route));
     // La tienne est souvent dans la liste : même longueur à peu près, et posée sur le tracé que tu suis.
     const same = list.find((w) => Math.abs(w.meters - p.remaining) < Math.max(250, p.remaining * 0.03) && Array.from({ length: 20 }, (_, i) => mine.line.match(w.route.line.position((w.meters * (i + 1)) / 20))).every((m) => m && m.offset < 60));
     if (same) Object.assign(same, { now: true, route: mine });
     else list.unshift({ route: mine, delay: a.delay, meters: p.remaining, seconds: a.seconds, tolls: mine.tolls, fare: this.fare({ meters: p.remaining, seconds: p.seconds, paying: mine.paying * (p.remaining / Math.max(1, mine.line.length)) }), now: true });
     return list.slice(0, 4);
+  }
+
+  /** Une route, avec ce qui aide à la choisir. */
+  #weigh(route) {
+    const delay = delayAhead(placeOnRoute(this.traffic.incidents, route.line), 0), meters = route.line.length;
+    return { route, delay, meters, seconds: route.time + delay, tolls: route.tolls, fare: this.fare({ meters, seconds: route.time, paying: route.paying }), now: false };
+  }
+
+  /**
+   * Les routes possibles vers un lieu, avant de partir : les plus rapides, puis une sans péage et une sans autoroute quand elles manquent.
+   * `show(liste, reste)` à chaque fois qu'on en sait plus ; `reste` : ce qu'on cherche encore. Rejette si personne ne répond.
+   */
+  async options(to, show) {
+    const from = this.here, { avoid } = this, list = [], more = [];
+    const add = (routes) => {
+      for (const r of routes) if (r && list.length < 4 && !list.some((w) => alike(w.route, r))) list.push(this.#weigh(r));
+      list.sort((a, b) => a.seconds - b.seconds);
+    };
+    try {
+      add(await findRoutes(from, to, { avoid }));
+    } catch (e) {
+      if (!noWay(e)) throw e;
+    }
+    if (list.length && !avoid.tolls && list.every((w) => w.tolls)) more.push(['sans péage', { ...avoid, tolls: true }]);
+    if (list.length && !avoid.highways && list.length + more.length < 3 && list[0].meters < 300000 && list.every((w) => w.route.via.some((r) => /^A\d/.test(r)))) more.push(['sans autoroute', { ...avoid, highways: true }]);
+    show([...list], more[0]?.[0] ?? null);
+    for (let i = 0; i < more.length; i++) {
+      add([await findRoute(from, to, { avoid: more[i][1] }).catch(() => null)]);
+      show([...list], more[i + 1]?.[0] ?? null);
+    }
   }
 
   /** Se garer près de l'arrivée : le parking devient l'arrivée. La suite d'un voyage à étapes ne change pas. */
@@ -844,7 +876,7 @@ export class Model extends Emitter {
     if (!nav.route && !this.demo) this.#place();
     this.alerts.update({
       now: time, along: nav.progress?.along ?? 0, speed: gps.lost ? 0 : gps.kmh / 3.6, hazards: this.hazards,
-      weather: this.demo ? null : this.weather.now, driven: this.trip.seconds, allow: (family) => s[family] !== false, speaks: s.alertVoice,
+      weather: this.demo ? null : this.weather.now, driven: this.trip.seconds, allow: (family) => s[family] !== false, speaks: s.voice && s.alertVoice,
     });
   }
 
@@ -856,7 +888,10 @@ export class Model extends Emitter {
     if (key === 'look') this.#light();
     if (key === 'fuel' || key === 'engine' || key === 'power') this.refuel();
     if (key.startsWith('avoid')) this.#replan();
-    if (key === 'voice' && !this.settings.voice) this.voice.stop();
+    if (key === 'voice') {
+      this.nav.speaks = this.settings.voice;
+      if (!this.settings.voice) this.voice.stop();
+    }
     if (key === 'player' || key === 'hush') this.#players();
     if (key === 'through') retune();
     this.touch();
@@ -864,18 +899,34 @@ export class Model extends Emitter {
 
   // -------------------------------------------------------------- Actions
 
+  /** Un lieu est choisi. À l'arrêt, on montre d'abord les routes possibles et leur prix. En roulant, on part tout de suite. */
   go(place) {
     this.places.remember(place);
-    this.emit('close');
     if (this.settings.guidance === 'waze') {
+      this.emit('close');
       this.openWaze(place);
-      return;
-    }
-    this.guide(place);
+    } else if (this.settings.choose && !this.demo && this.gps.fix && this.gps.kmh < 6 && link.up) this.emit('sheet', 'ways', { to: place });
+    else this.depart(place);
   }
 
-  /** Guidage dans Opel Dash : la carte porte le tracé. */
-  guide(place, after = null, later = []) {
+  /** Départ, sur la route choisie s'il y en a une. */
+  depart(place, route = null) {
+    this.emit('close');
+    this.guide(place, null, [], route);
+  }
+
+  /** La voix du GPS, d'un toucher. Le choix est gardé : un nouveau trajet ne la remet pas. */
+  mute() {
+    const { settings } = this;
+    settings.voice = !settings.voice;
+    this.say(settings.voice ? 'La voix te guide à nouveau' : 'Voix coupée. Elle le reste pour les prochains trajets', 4500);
+  }
+
+  /** Route prise dans la liste avant de partir : elle vient d'être montrée, avec son prix. */
+  #picked = false;
+
+  /** Guidage dans Opel Dash : la carte porte le tracé. `route` : déjà choisie, rien à recalculer. */
+  guide(place, after = null, later = [], route = null) {
     if (this.demo) this.emit('stopDemo');
     this.wazeTrip = null;
     this.after = after;
@@ -888,7 +939,9 @@ export class Model extends Emitter {
     clearTimeout(this.#planning);
     this.nav.avoid = this.avoid;
     this.nav.speaks = this.settings.voice;
-    this.nav.start(place, this.gps.fix);
+    this.#picked = !!route && !!this.gps.fix;
+    if (this.#picked) this.nav.begin(place, this.gps.fix, route); else this.nav.start(place, this.gps.fix);
+    this.#picked = false;
     this.emit('recenter');
   }
 
