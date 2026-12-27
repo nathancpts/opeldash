@@ -173,18 +173,25 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .recap.four { grid-template-columns: repeat(4, auto); }
 .recap.four > div { padding: 0 .6rem; }
 .recap > div + div { border-left: 1.5px solid var(--faint); }
-.recap b { display: block; font-size: 3rem; line-height: 1; }
+.recap b { display: block; font-size: 3rem; line-height: 1; white-space: nowrap; }
 .recap small { font-size: .6em; margin-left: .22em; color: var(--soft); letter-spacing: 0; }
 .recap span { display: block; margin-top: .6rem; font-size: 1.5rem; line-height: 1; color: var(--soft); }
 .sheet .recap { margin: 0 0 1.8rem; padding: .4rem 0 0; border: 0; }
 .sheet .recap b { font-size: 3.4rem; }
 .sheet .recap span { font-size: 1.65rem; }
+@media (max-width: 480px) {
+  .sheet .recap.four { grid-template-columns: 1fr 1fr; row-gap: 1.6rem; }
+  .sheet .recap.four > div:nth-child(3) { border-left: 0; }
+}
 .sheet .acts { margin-bottom: 1.8rem; }
 .sheet .acts .main-button { height: 6rem; font-size: 2rem; }
 .sheet .acts.three { grid-template-columns: auto 1fr auto; }
 .sheet > .acts { margin: 0; padding: 1.4rem 2rem 2rem; border-top: 1.5px solid var(--faint); }
 .sheet.garage .body { padding-bottom: 1.6rem; }
 .sheet.garage .body > .group:last-child { margin-bottom: 0; }
+/* Gestes utiles pendant un trajet : autres routes, voix, répéter, prévenir. */
+.sheet .acts.handy { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: -.8rem; }
+.sheet .acts.handy .main-button { flex: 1 1 auto; height: 5.4rem; padding: 0 1.4rem; gap: .8rem; font-size: 1.75rem; white-space: nowrap; }
 .compact .sheet .acts.three { grid-template-columns: 1fr 1fr; }
 .compact .sheet .acts.three > :nth-child(2) { grid-column: 1 / -1; grid-row: 1; }
 
@@ -592,6 +599,19 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .via { display: flex; align-items: center; gap: 1.4rem; margin: 0 2rem 1.4rem; }
 .via .tabs { flex: 1; }
 .plan1 { flex: none; height: 5.4rem; padding: 0 2rem 0 1.6rem; border-radius: 2.7rem; display: flex; align-items: center; gap: .9rem; background: var(--well); font-size: 1.8rem; font-weight: 600; white-space: nowrap; }
+/* À proximité : une rangée de catégories qui défile du doigt. */
+.near { display: flex; gap: .9rem; margin: 0 -2rem 1.4rem; padding: 0 2rem; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.near::-webkit-scrollbar { display: none; }
+.near button { flex: none; height: 5.2rem; padding: 0 1.9rem 0 1.5rem; border-radius: 2.6rem; display: flex; align-items: center; gap: .9rem; background: var(--well); font-size: 1.8rem; font-weight: 600; white-space: nowrap; }
+.line .txt em { font-style: normal; font-weight: 600; }
+.line em.green { color: var(--green); } .line em.red { color: var(--red); }
+/* « Tester l'appli » : deux colonnes, pour tout voir d'un coup d'œil. */
+.checks { padding: .8rem 1.5rem 1.4rem; display: grid; grid-template-columns: 1fr 1fr; gap: 1.1rem 1.8rem; }
+.checks > div { min-width: 0; display: flex; gap: 1.1rem; }
+.checks .dot { flex: none; width: 3.2rem; height: 3.2rem; margin-top: .2rem; border-radius: 50%; display: grid; place-items: center; color: #fff; }
+.checks p { min-width: 0; font-size: 1.5rem; line-height: 1.3; color: var(--soft); }
+.checks b { display: block; font-size: 1.75rem; font-weight: 600; color: rgb(var(--ink)); }
+.compact .checks { grid-template-columns: 1fr; }
 .group { border-radius: 2.8rem; background: var(--well); overflow: hidden; margin-bottom: 1.6rem; }
 .group > * + * { border-top: 1px solid var(--faint); }
 .body h3 { font-size: 1.6rem; font-weight: 600; color: var(--soft); padding: .4rem .6rem .9rem 1.2rem; }
@@ -644,8 +664,23 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 
 /* Énergie : le panneau se range sur le côté, la carte reste visible avec les prix. */
 .mapped .scrim { background: none; pointer-events: none; }
-.sheet.fuel { left: 1.4rem; right: auto; margin: 0; width: min(50rem, calc(100% - 2.8rem)); max-height: none; height: calc(100% - var(--top) - var(--bottom) - 1.4rem); }
-.stacked .sheet.fuel, .compact .sheet.fuel { left: 1.4rem; right: 1.4rem; width: auto; top: auto; bottom: calc(var(--bottom) + .2rem); height: 56%; }
+.sheet.fuel, .sheet.ways { left: 1.4rem; right: auto; margin: 0; width: min(50rem, calc(100% - 2.8rem)); max-height: none; height: calc(100% - var(--top) - var(--bottom) - 1.4rem); }
+.stacked .sheet.fuel, .compact .sheet.fuel, .stacked .sheet.ways, .compact .sheet.ways { left: 1.4rem; right: 1.4rem; width: auto; top: auto; bottom: calc(var(--bottom) + .2rem); height: 56%; }
+/* Autres routes : le panneau ne prend que la place de sa liste. */
+.sheet.ways { height: auto; max-height: calc(100% - var(--top) - var(--bottom) - 1.4rem); }
+.stacked .sheet.ways, .compact .sheet.ways { height: auto; max-height: 62%; }
+/* Affichage très grand, écran couché : le panneau reste à côté de la carte, et ce qui est en bas lui laisse la place. */
+@media (orientation: landscape) {
+  .stacked .sheet.fuel, .stacked .sheet.ways { left: 1.4rem; right: auto; top: calc(var(--top) + .4rem); bottom: auto; width: min(50rem, 54%); max-height: calc(100% - var(--top) - var(--bottom) - 1.4rem); }
+  .stacked .sheet.fuel { height: calc(100% - var(--top) - var(--bottom) - 1.4rem); }
+  .mapped.stacked .dock, .mapped.stacked .mapbar, .mapped.stacked .turncard { visibility: hidden; }
+}
+.ways .via .chips { align-items: center; }
+.ways .via span { padding-right: .4rem; font-size: 1.8rem; font-weight: 600; color: var(--soft); }
+.road1 .txt b { font-size: 2.6rem; }
+.road1 .txt b small { margin-left: 1rem; font: 500 1.7rem -apple-system, system-ui, sans-serif; color: var(--soft); }
+.road1 em { font-style: normal; font-weight: 600; color: var(--green); }
+.road1.on { background: rgb(var(--ink) / .07); }
 .sheet.fuel .via .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -2rem; padding: 0 2rem; }
 .sheet.fuel .via .chips button { flex: none; }
 .via .chips::-webkit-scrollbar { display: none; }
@@ -786,8 +821,10 @@ input[type="search"]::-webkit-search-cancel-button { display: none; -webkit-appe
 .compact #home { gap: 1.4rem; }
 .compact .top, .compact .dock { display: contents; }
 .compact .clock { order: 1; align-self: flex-end; }
-.compact .notes { top: var(--top); left: var(--m); width: calc(100% - 2 * var(--m)); z-index: 3; }
-.compact .notes > * { width: 100%; }
+.compact .notes { top: var(--top); bottom: var(--bottom); left: var(--m); width: calc(100% - 2 * var(--m)); z-index: 3; display: flex; flex-direction: column; }
+.compact .notes > * { width: 100%; flex: none; }
+/* Les messages passent sur la musique : la vitesse et sa limite restent toujours visibles. */
+.compact .note { margin-top: auto; }
 .compact .speed { order: 3; flex: none; align-self: center; margin: calc(20.8rem * (var(--scale, 1) - 1)) calc(20.6rem * (var(--scale, 1) - 1)) 0; transform: scale(var(--scale, 1)); transform-origin: 50% 100%; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
 .compact .speed::before { display: none; }
 .compact .cards { order: 4; margin: 0; }

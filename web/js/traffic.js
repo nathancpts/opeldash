@@ -226,6 +226,8 @@ export class TrafficService extends Emitter {
   #key = store.get('tomtom', '');
   #next = 0;
   #busy = false;
+  /** Un nouveau trajet est arrivé pendant une demande : on redemande juste après. */
+  #more = false;
 
   constructor() {
     super();
@@ -275,6 +277,7 @@ export class TrafficService extends Emitter {
   /** Appelé chaque seconde. `rush` : nouveau trajet, on veut savoir tout de suite. */
   async update(here, { line = null, along = 0, moving = false, rush = false } = {}) {
     const now = Date.now();
+    if (this.#busy && rush) this.#more = true;
     if (!this.live || this.#busy || (now < this.#next && !rush)) return;
     this.#busy = true;
     // Toutes les 2 minutes en route, toutes les 10 à l'arrêt : l'offre gratuite suffit largement pour un conducteur.
@@ -296,6 +299,8 @@ export class TrafficService extends Emitter {
       }
     }
     this.#busy = false;
+    if (this.#more && this.state === 'ready') this.#next = 0;
+    this.#more = false;
   }
 
   /** Demandes déjà faites ce mois-ci, pour un compteur donné. `add` : une de plus. */

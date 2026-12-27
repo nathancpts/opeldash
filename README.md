@@ -30,7 +30,13 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 - Monuments, musées, parcs, gares, hôpitaux et stations-service, chacun avec son pictogramme : les plus connus d'abord.
 - Info trafic TomTom (clé gratuite) : lignes rouges sur les routes, accidents, incendies, travaux, routes barrées contournées toutes seules,
   heure d'arrivée avec les bouchons. Une seule alerte à la fois, puis elle s'efface. Météo dangereuse et rappel de pause, sans clé.
-- Guidage au choix : dans Opel Dash (tracé et voix) ou dans l'appli Waze. Un toucher sur la manœuvre ouvre les étapes : ajouter un arrêt, tout voir, arrêter.
+- Guidage au choix : dans Opel Dash (tracé et voix) ou dans l'appli Waze. Un toucher sur la manœuvre ouvre les étapes : ajouter un arrêt, tout voir, arrêter,
+  autres routes, couper la voix, répéter la consigne, envoyer son heure d'arrivée.
+- Autres routes : jusqu'à trois itinéraires, côte à côte sur la carte, avec durée, bouchons, péage et carburant. On touche celui qu'on préfère.
+  « Éviter » (péages, autoroutes, ferries) s'applique tout de suite, même en plein trajet, ou dès que le réseau revient.
+- À proximité : parkings, restaurants, boulangeries, courses, toilettes, pharmacies, distributeurs, aires, hôtels, garages, lavage, hôpitaux. Autour de la
+  voiture ; sur la route, avec le vrai détour, quand on ajoute un arrêt ; près de l'arrivée pour se garer. Ouvert ou fermé quand OpenStreetMap le sait.
+- Tester l'appli (Réglages › Appli) : chaque fonction est essayée pour de vrai depuis l'iPad, avec le geste à faire quand quelque chose manque.
 - Spotify (Premium) joué par Opel Dash lui-même, avec le lecteur officiel pour le web : l'appli Spotify ne s'ouvre pas, et la voix du guidage
   passe par-dessus la musique, même en mode silencieux. Paroles synchronisées. Trois widgets au choix, ouverts d'un toucher sur la vitesse.
 - Ta voiture : à la première ouverture, Opel Dash demande le modèle (consommations officielles de l'ADEME, une soixantaine d'électriques),
@@ -68,7 +74,7 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 - `node --test "web-tests/*.test.mjs"` : tests de la logique.
 - `node scripts/build-web.mjs dist 1.0` : prépare le dossier publié.
 - `?banc` dans l'adresse donne accès à l'appli depuis la console (`od`), `?demo` lance la démonstration.
-- Services utilisés, gratuits et sans clé : OpenFreeMap, Valhalla (FOSSGIS), Géoplateforme de l'IGN, Photon, Open-Meteo,
+- Services utilisés, gratuits et sans clé : OpenFreeMap, Valhalla (FOSSGIS), Géoplateforme de l'IGN, Photon, Overpass (lieux à proximité, enseignes), Open-Meteo,
   data.economie.gouv.fr (carburants), Open Data Réseaux Énergies (bornes IRVE), ADEME (consommations), LRCLIB. Composants et licences : `web/licences.txt`.
 
 ---

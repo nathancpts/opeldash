@@ -113,7 +113,23 @@ export function readRoute(reply) {
   }
   const s = reply.trip.summary ?? {};
   const paying = leg.maneuvers.reduce((sum, m) => sum + (m.toll ? (m.length ?? 0) * 1000 : 0), 0);
-  return { line, steps, time: s.time ?? line.length / 12, tolls: !!s.has_toll, paying, shape: leg.shape };
+  return { line, steps, time: s.time ?? line.length / 12, tolls: !!s.has_toll, paying, shape: leg.shape, via: mainRoads(leg.maneuvers) };
+}
+
+/** Les deux routes où l'on passe le plus de temps, dans l'ordre où on les prend : « A86 », « A13 ». */
+export function mainRoads(maneuvers) {
+  const found = new Map();
+  let all = 0;
+  maneuvers.forEach((m, i) => {
+    // Le numéro parle plus que le nom : « A 86 » plutôt que « Rocade ».
+    const name = roadName(m.street_names?.find((n) => /^[AN]\s?\d/.test(n)) ?? m.street_names?.[0]), length = m.length ?? 0;
+    all += length;
+    if (!name) return;
+    const old = found.get(name) ?? { name, length: 0, i };
+    old.length += length;
+    found.set(name, old);
+  });
+  return [...found.values()].filter((r) => r.length > all * 0.08).sort((a, b) => b.length - a.length).slice(0, 2).sort((a, b) => a.i - b.i).map((r) => r.name);
 }
 
 /** « avenue Montaigne » : « l’avenue Montaigne » ; « D914 » : « la D914 ». */
@@ -152,16 +168,37 @@ const at = (p, course) => ({
   ...(course === null || course === undefined ? {} : { heading: Math.round(course), heading_tolerance: 60 }),
 });
 
+/** Le serveur répond 400 quand aucun chemin n'existe. Tout le reste est une absence de réponse : à redemander plus tard. */
+export const noWay = (e) => e?.status === 400;
+
+const demand = (from, to, { course = null, avoid = {}, blocked = [] }) => ({
+  locations: [at(from, course), at(to)],
+  costing: 'auto',
+  costing_options: options(avoid),
+  directions_options: { units: 'kilometers', language: 'fr-FR' },
+  turn_lanes: true,
+  ...(blocked.length ? { exclude_locations: blocked.slice(0, 40).map((p) => at(p)) } : {}),
+});
+
 /** `avoid` : { tolls, highways, ferries }. `blocked` : points de routes barrées ou bouchées à contourner. */
-export async function findRoute(from, to, { course = null, avoid = {}, blocked = [] } = {}) {
-  return readRoute(await askValhalla('route', {
-    locations: [at(from, course), at(to)],
-    costing: 'auto',
-    costing_options: options(avoid),
-    directions_options: { units: 'kilometers', language: 'fr-FR' },
-    turn_lanes: true,
-    ...(blocked.length ? { exclude_locations: blocked.slice(0, 40).map((p) => at(p)) } : {}),
-  }, 15000));
+export const findRoute = async (from, to, wish = {}) => readRoute(await askValhalla('route', demand(from, to, wish), 15000));
+
+/** Les routes possibles, la plus rapide d'abord : trois au plus, et vraiment différentes. */
+export async function findRoutes(from, to, wish = {}) {
+  const reply = await askValhalla('route', { ...demand(from, to, wish), alternates: 2 }, 20000), out = [];
+  for (const r of [readRoute(reply), ...(reply?.alternates ?? []).map(readRoute)]) if (r && !out.some((o) => alike(o, r))) out.push(r);
+  return out;
+}
+
+/** Deux tracés presque identiques : même longueur à un pour cent près, et l'un passe là où passe l'autre. */
+export function alike(a, b) {
+  if (a.shape === b.shape) return true;
+  if (Math.abs(a.line.length - b.line.length) > Math.max(120, a.line.length * 0.01)) return false;
+  for (let i = 1; i < 24; i++) {
+    const m = a.line.match(b.line.position((b.line.length * i) / 24));
+    if (!m || m.offset > 60) return false;
+  }
+  return true;
 }
 
 /** Durée seule, pour les boutons Maison et Travail (sans les bouchons). `full` : avec la distance et le péage. */

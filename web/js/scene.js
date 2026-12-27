@@ -140,7 +140,7 @@ export class Scene {
 
   async #swap(name) {
     const [model, picture] = await Promise.all([carFile(name), photo(BODIES[name].shade)]);
-    if (name !== this.#body) return;
+    if (name !== this.#body || !this.#kit) return;
     const gl = this.#gl;
     this.#kit.car.dispose();
     this.#kit.car = new Vehicle(gl, model);
@@ -149,12 +149,21 @@ export class Scene {
   }
 
   async #load() {
-    const name = this.#body, gl = this.#canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: 'high-performance' });
+    const name = this.#body, canvas = this.#canvas, gl = canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL 2');
+    if (!this.#gl) {
+      this.#gl = gl;
+      // L'iPad reprend parfois la puce graphique d'une appli restée derrière une autre. Quand il la rend, tout ce qui y était est à refaire.
+      canvas.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        this.working = false;
+        this.#kit = null;
+      });
+      canvas.addEventListener('webglcontextrestored', () => this.#load().catch(() => {}));
+    }
     const [model, picture] = await Promise.all([carFile(name), photo(BODIES[name].shade)]);
+    if (gl.isContextLost()) return;
     this.#kit = build(gl, model, picture);
-    this.#gl = gl;
-    this.#canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.working = false; });
     this.working = true;
     this.onReady?.();
     if (name !== this.#body) this.#swap(this.#body).catch(() => {});

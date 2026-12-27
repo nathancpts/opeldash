@@ -1106,3 +1106,123 @@ test('guidage sans réseau : « recalcul » dit une seule fois, puis nouveau tra
     nav.stop();
   }
 });
+
+// ---------------------------------------------------------------- Version 25 : à proximité, autres routes, choix appliqués en plein trajet
+
+/** Fausse route droite vers l'est, de `meters` mètres. */
+const straightLine = (meters, from = { lat: 48.8, lon: 2 }) => new RouteLine(Array.from({ length: 61 }, (_, i) => offset(from, (meters * i) / 60, 90)));
+
+test('à proximité : ce qu’on tape mène à la bonne catégorie', async () => {
+  const { kindOf } = await import('../web/js/nearby.js');
+  assert.deepEqual(['parking', 'Resto', 'pharma', 'WC', 'supermarché', 'boulangerie', 'hôtel', 'station de lavage', 'urgences', 'aire de repos'].map(kindOf),
+    ['parking', 'food', 'pharmacy', 'toilets', 'shop', 'bakery', 'hotel', 'wash', 'hospital', 'rest']);
+  assert.deepEqual(['', 'p', 'Lidl', '12 rue de la Paix', 'gare de Lyon'].map(kindOf), [null, null, null, null, null]);
+});
+
+test('à proximité : la demande et la lecture des réponses', async () => {
+  const { NEARBY, ask, readPlaces, readSpots } = await import('../web/js/nearby.js');
+  const q = ask('food', [{ lat: 48.88, lon: 2.23 }], 500);
+  assert.match(q, /nwr\[amenity~"\^\(restaurant\|fast_food\)\$"\]\(around:500,48\.88000,2\.23000\);/);
+  assert.match(q, /out tags center \d+;$/);
+  assert.match(ask('parking', [{ lat: 48.88, lon: 2.23 }], 600), /access!~/, 'les parkings réservés sont écartés');
+  for (const kind of Object.keys(NEARBY)) assert.ok(outline(NEARBY[kind].icon), `dessin ${NEARBY[kind].icon}`);
+  const [a, b, c] = readPlaces({ elements: [
+    { type: 'node', id: 1, lat: 48.88, lon: 2.23, tags: { amenity: 'parking', name: 'Parking du Marché', fee: 'yes', parking: 'underground', capacity: '240', 'addr:street': 'Rue du Port', 'addr:city': 'Nanterre' } },
+    { type: 'way', id: 2, center: { lat: 48.881, lon: 2.231 }, tags: { amenity: 'parking' } },
+    { type: 'way', id: 3, tags: { amenity: 'parking' } },
+  ] }, 'parking');
+  assert.deepEqual([a.name, a.about, a.detail, a.osm], ['Parking du Marché', 'Payant · Souterrain · 240 places', 'Rue du Port, Nanterre', 'node/1']);
+  assert.deepEqual([b.name, b.bare, b.osm, c], ['Parking', true, 'way/2', undefined]);
+  assert.deepEqual(readSpots({ features: [{ properties: { name: 'Pharmacie du Port', osm_type: 'N', osm_id: 7, street: 'Quai', housenumber: '3', city: 'Nanterre' }, geometry: { coordinates: [2.23, 48.88] } }] }, 'pharmacy').map((p) => [p.name, p.detail, p.osm]), [['Pharmacie du Port', '3 Quai, Nanterre', 'node/7']]);
+});
+
+test('à proximité : ouverts d’abord, sans doublon, et le second serveur prend la suite du premier', async () => {
+  const { findNearby } = await import('../web/js/nearby.js');
+  const here = { lat: 48.9, lon: 2.1 }, spot = (name, meters, week = null, more = {}) => ({ name, bare: false, detail: '', about: '', week, kind: 'food', ...offset(here, meters, 40), ...more });
+  const always = Array.from({ length: 7 }, () => [[0, 1440]]), never = Array.from({ length: 7 }, () => []);
+  let asked = [];
+  const overpass = async (kind, points, radius) => { asked.push(radius); return radius < 2000 ? [spot('Loin', 480), spot('Fermé', 50, never)] : [spot('Loin', 480), spot('Fermé', 50, never), spot('Ouvert', 900, always), spot('Ouvert', 960, always), spot('Sans horaire', 700), spot('Quatre', 1100), spot('Cinq', 1200)]; };
+  const list = await findNearby('food', { here }, { overpass });
+  assert.deepEqual(asked, [350, 1200, 5000], 'on s’éloigne quand il y a trop peu de choix');
+  assert.deepEqual(list.map((p) => p.name), ['Loin', 'Sans horaire', 'Ouvert', 'Quatre', 'Cinq', 'Fermé']);
+  near(list[0].away, 480, 3);
+  assert.equal(list[0].now, null);
+  assert.equal(list.at(-1).now.open, false);
+  // Le premier serveur est occupé.
+  const other = { lat: 47.1, lon: 1.1 };
+  const saved = await findNearby('food', { here: other }, { overpass: async () => { throw new Error('504'); }, photon: async () => [{ ...spot('Secours', 0), ...offset(other, 200, 0) }] });
+  assert.deepEqual(saved.map((p) => p.name), ['Secours']);
+  await assert.rejects(findNearby('food', { here: { lat: 46, lon: 1 } }, { overpass: async () => { throw new Error('504'); }, photon: async () => { throw new TypeError('Load failed'); } }));
+});
+
+test('à proximité, sur la route : seulement devant, dans l’ordre, et jamais une aire de l’autre côté', async () => {
+  const { findNearby, stretch, withDetours } = await import('../web/js/nearby.js');
+  const line = straightLine(90000), at = (meters, side, away) => offset(line.position(meters), away, side === 'droite' ? 180 : 0);
+  const put = (name, kind, meters, side, away) => ({ name, bare: false, detail: '', about: '', week: null, kind, ...at(meters, side, away) });
+  assert.ok(stretch(line, 1000, 4000).every((p, i, l) => !i || distance(p, l[i - 1]) < 210), 'points assez serrés');
+  const rest = await findNearby('rest', { here: line.position(20000), route: { line, along: 20000 } }, { overpass: async () => [put('Derrière', 'rest', 15000, 'droite', 90), put('En face', 'rest', 30000, 'gauche', 90), put('Deuxième', 'rest', 60000, 'droite', 90), put('Première', 'rest', 34000, 'droite', 90)] });
+  assert.deepEqual(rest.map((p) => p.name), ['Première', 'Deuxième']);
+  near(rest[0].away, 14000, 60);
+  // Heure de passage : fermé maintenant, ouvert quand on y sera.
+  const day = new Date(2026, 11, 28, 11, 30).getTime(), noon = Array.from({ length: 7 }, () => [[720, 840]]);
+  const food = await findNearby('food', { here: line.position(0), route: { line, along: 0, timeAt: (m) => day + m * 200 } }, { overpass: async () => [{ ...put('Midi', 'food', 12000, 'droite', 200), week: noon }, { ...put('Trop tôt', 'food', 2000, 'droite', 200), week: noon }] });
+  assert.deepEqual(food.map((p) => [p.name, p.now.open]), [['Midi', true], ['Trop tôt', false]]);
+  const some = await withDetours([{ name: 'a' }, { name: 'b' }, { name: 'c' }], line, async () => [{ seconds: 90 }, { seconds: 1900 }, null]);
+  assert.deepEqual(some.map((p) => p.name), ['a', 'c'], 'un détour de plus de vingt minutes disparaît');
+  assert.equal((await withDetours([{ name: 'a' }], line, async () => { throw new Error('muet'); })).length, 1);
+});
+
+test('routes au choix : les axes principaux, et deux tracés semblables ne comptent qu’une fois', async () => {
+  const { alike, mainRoads } = await import('../web/js/route.js');
+  assert.deepEqual(mainRoads([{ street_names: ['Rue du Départ'], length: 0.6 }, { street_names: ['Rocade', 'A 86'], length: 11 }, { street_names: ['A 13'], length: 14 }, { street_names: ['A 86'], length: 2 }, { street_names: ['Avenue Foch'], length: 1 }]), ['A86', 'A13']);
+  assert.deepEqual(mainRoads([{ length: 3 }]), []);
+  const route = (line, shape) => ({ line, shape }), a = straightLine(20000), b = new RouteLine(a.points.map((p) => offset(p, 20, 0))), c = new RouteLine([a.points[0], offset(a.position(10000), 3000, 0), a.points.at(-1)]);
+  assert.ok(alike(route(a, 'x'), route(b, 'y')));
+  assert.ok(!alike(route(a, 'x'), route(c, 'z')));
+});
+
+test('guidage : un choix changé en route refait l’itinéraire, et une demande sans réponse ne perd rien', async () => {
+  const route = demoRoute(), other = { ...route, time: 999 }, said = [], asked = [];
+  let answer = async () => route;
+  const nav = new Navigator({ say: (t) => said.push(t), stop() {} }, { keep: false, find: async (from, to, wish) => { asked.push(wish); return answer(); } });
+  assert.deepEqual(await nav.renew(), { ok: false, failed: true }, 'rien à refaire sans trajet');
+  nav.start({ name: 'X', lat: 48.8583, lon: 2.2945 }, fix(route.line.position(0)));
+  await pause();
+  nav.avoid = { tolls: true };
+  answer = async () => other;
+  assert.equal((await nav.renew()).ok, true);
+  assert.equal(nav.route, other);
+  assert.deepEqual(asked.at(-1).avoid, { tolls: true });
+  // Pas de réponse : la route reste, on n'est pas « hors trajet », et l'appelant sait qu'il faudra redemander.
+  answer = async () => { throw new TypeError('Load failed'); };
+  assert.deepEqual(await nav.renew(), { ok: false, failed: true });
+  assert.deepEqual([nav.route, nav.phase, nav.astray], [other, 'guiding', null]);
+  assert.deepEqual(await nav.detour([PARIS]), { ok: false, failed: true });
+  // Aucun autre chemin (le serveur répond 400) : ce n'est pas une panne.
+  answer = async () => { throw Object.assign(new Error('400'), { status: 400 }); };
+  assert.deepEqual(await nav.detour([PARIS]), { ok: false, failed: false });
+  answer = async () => { throw Object.assign(new Error('429'), { status: 429 }); };
+  assert.equal((await nav.detour([PARIS])).failed, true, 'trop de demandes : à refaire plus tard');
+  answer = async () => route;
+  assert.deepEqual(await nav.detour([PARIS], () => null), { ok: false, failed: false }, 'pas mieux ailleurs');
+  assert.equal(asked.at(-1).blocked.length, 1);
+});
+
+test('guidage : prendre une autre route, et répéter la consigne', async () => {
+  const route = demoRoute(), second = { ...demoRoute(), time: 700 }, said = [];
+  const nav = new Navigator({ say: (t) => said.push(t), stop() {} }, { keep: false, find: async () => route, findAll: async () => [route, second] });
+  assert.equal(nav.repeat(), false);
+  assert.deepEqual(await nav.choices(), []);
+  nav.start({ name: 'X', lat: 48.8583, lon: 2.2945 }, fix(route.line.position(0)));
+  await pause();
+  assert.equal((await nav.choices()).length, 2);
+  let seen = 0;
+  nav.on('route', () => seen++);
+  nav.choose(second);
+  nav.choose(second);
+  assert.deepEqual([nav.route, nav.phase, seen], [second, 'guiding', 1]);
+  nav.speaks = false;
+  said.length = 0;
+  assert.equal(nav.repeat(), true);
+  assert.match(said[0], /^Dans \d+ mètres, au rond-point/, 'répétée même quand la voix est coupée');
+});

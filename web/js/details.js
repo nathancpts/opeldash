@@ -154,14 +154,20 @@ export class PlaceDetails {
   async find(place) {
     const id = `${place.name}|${place.lat.toFixed(4)},${place.lon.toFixed(4)}`;
     if (this.#known.has(id)) return this.#known.get(id);
-    let found = null;
+    let found = null, silent = false;
+    // Sans réponse (tunnel, serveur occupé), rien n'est retenu : la fiche sera redemandée à la prochaine ouverture.
+    const missed = (e) => {
+      if (!(e instanceof HttpError) || e.status === 429 || e.status >= 500) silent = true;
+      return null;
+    };
     if (this.key && (this.light || this.used.places < FREE.places)) {
-      const p = await this.#google(place, this.key).catch(() => null);
+      const p = await this.#google(place, this.key).catch(missed);
       found = readGoogle(p);
       if (found && this.used.photos + found.photos.length > FREE.photos) found.photos = [];
       if (found) this.#count('photos', found.photos.length);
     }
-    if (!found) found = await this.#open(place);
+    if (!found) found = await this.#open(place).catch(missed);
+    if (!found && silent) return null;
     if (this.#known.size > 80) this.#known.clear();
     this.#known.set(id, found);
     return found;
@@ -171,8 +177,8 @@ export class PlaceDetails {
   async #open(place) {
     if (!place.osm) return null;
     const [kind, id] = place.osm.split('/');
-    const r = await request('https://overpass-api.de/api/interpreter?' + query({ data: `[out:json][timeout:8];${{ relation: 'rel' }[kind] ?? kind}(${id});out tags;` }), { timeout: 9000 }).catch(() => null);
-    const t = r?.elements?.[0]?.tags;
+    const r = place.tags ? null : await request('https://overpass-api.de/api/interpreter?' + query({ data: `[out:json][timeout:8];${{ relation: 'rel' }[kind] ?? kind}(${id});out tags;` }), { timeout: 9000 });
+    const t = place.tags ?? r?.elements?.[0]?.tags;
     if (!t) return null;
     const week = parseHours(t.opening_hours), out = {
       from: 'open', name: t.name ?? null, type: '', address: '', rating: null, votes: 0, price: '', now: openNow(week), hours: weekLines(week),

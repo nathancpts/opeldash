@@ -111,6 +111,12 @@ export class Car3D {
     return this.signal !== 0 || Math.abs(before - sum()) > 1e-4 || this.#color.some((v, i) => Math.abs(v - want[i]) > 0.002);
   }
 
+  /** L'iPad a repris la puce graphique : ce qui y était rangé n'existe plus, la voiture sera refaite. La flèche prend sa place en attendant. */
+  lost() {
+    this.#kit = this.#gl = null;
+    this.working = false;
+  }
+
   /** La voiture n'est plus montrée : elle réapparaîtra en grandissant. */
   rest() {
     this.place = null;

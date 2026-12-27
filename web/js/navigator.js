@@ -2,7 +2,7 @@
 import { Emitter, link, spoken, store } from './base.js';
 import { distance } from './geo.js';
 import { inMeters, manoeuvre, then } from './phrases.js';
-import { findRoute, sentence } from './route.js';
+import { findRoute, findRoutes, noWay, sentence } from './route.js';
 
 const PATIENT = 'Pas de réseau. Le trajet démarre tout seul dès qu’il revient.';
 
@@ -32,6 +32,7 @@ export class Navigator extends Emitter {
   #voice;
   #keep;
   #find;
+  #findAll;
   #turn = 0;
   #busy = false;
   #said = new Set();
@@ -44,11 +45,12 @@ export class Navigator extends Emitter {
   #fix = null;
   #blocked = [];
 
-  constructor(voice, { keep = true, find = findRoute } = {}) {
+  constructor(voice, { keep = true, find = findRoute, findAll = findRoutes } = {}) {
     super();
     this.#voice = voice;
     this.#keep = keep;
     this.#find = find;
+    this.#findAll = findAll;
     link.on('change', (up) => (up ? this.#again() : this.#cut()));
   }
 
@@ -112,23 +114,71 @@ export class Navigator extends Emitter {
 
   /**
    * Cherche un autre chemin qui évite ces points. `judge(route)` rend le temps gagné, ou null si la route actuelle reste la meilleure.
-   * Rend { ok, gain }.
+   * Rend { ok, gain }. `failed` : personne n'a répondu, ce sera à redemander.
    */
   async detour(points, judge = () => 0) {
-    if (this.phase !== 'guiding' || !this.#fix || this.#busy) return { ok: false };
-    const turn = ++this.#turn, fix = this.#fix, blocked = [...this.#blocked, ...points];
+    if (this.phase !== 'guiding' || !this.#fix || this.#busy) return { ok: false, failed: true };
+    return this.#swap([...this.#blocked, ...points], judge);
+  }
+
+  /** Tes choix ont changé (péages, autoroutes, ferries) : la route est refaite tout de suite. L'ancienne reste tant que la nouvelle n'est pas là. */
+  async renew() { return this.phase === 'guiding' && this.#fix ? this.#swap(this.#blocked, () => 0) : { ok: false, failed: true }; }
+
+  /** La route actuelle ne cède sa place qu'à une autre, trouvée et jugée meilleure. */
+  async #swap(blocked, judge) {
+    const turn = ++this.#turn;
     this.#busy = true;
-    let route = null;
+    let route = null, failed = false;
     try {
-      route = await this.#find(fix, this.destination, { course: fix.speed > 2 ? fix.course : null, avoid: this.avoid, blocked });
-    } catch { /* pas de réponse : on garde la route actuelle */ }
-    if (turn !== this.#turn) return { ok: false };
+      route = await this.#find(this.#fix, this.destination, this.#wish(blocked));
+    } catch (e) {
+      failed = !noWay(e);
+    }
+    if (turn !== this.#turn) return { ok: false, failed: true };
     this.#busy = false;
     const gain = route ? judge(route) : null;
-    if (gain === null) return { ok: false };
+    if (gain === null) return { ok: false, failed };
     this.#blocked = blocked;
+    this.#lose(null);
     this.#install(route, true);
     return { ok: true, gain };
+  }
+
+  #wish(blocked = this.#blocked) {
+    const { speed, course } = this.#fix;
+    return { course: speed > 2 ? course : null, avoid: this.avoid, blocked };
+  }
+
+  /** Les routes possibles d'ici à l'arrivée, la plus rapide d'abord. Rejette si personne ne répond. */
+  async choices() {
+    if (this.phase !== 'guiding' || !this.#fix) return [];
+    const to = this.destination;
+    try {
+      const list = await this.#findAll(this.#fix, to, this.#wish());
+      return this.destination === to ? list : [];
+    } catch (e) {
+      if (noWay(e)) return [];
+      throw e;
+    }
+  }
+
+  /** Prend cette route-là. */
+  choose(route) {
+    if (this.phase !== 'guiding' || route === this.route) return;
+    // Un calcul en cours remplacerait ton choix.
+    this.#turn++;
+    this.#busy = false;
+    this.#off = 0;
+    this.#lose(null);
+    this.#install(route, true);
+  }
+
+  /** « Répéter » : la prochaine consigne, avec la distance du moment, même si la voix est coupée. */
+  repeat() {
+    const p = this.phase === 'guiding' && !this.astray ? this.progress : null;
+    if (!p) return false;
+    this.#voice?.say(p.distance < 30 ? sentence(p.step) : `${spoken(p.distance)}, ${lower(sentence(p.step))}`, { parts: p.distance < 30 ? manoeuvre(p.step, this.#voice?.has ?? (() => false), true) : this.#parts(p, true) });
+    return true;
   }
 
   /** Position de la voiture recollée à la route, pour la carte. */
@@ -205,9 +255,9 @@ export class Navigator extends Emitter {
     if (again && !this.astray) this.#say('Recalcul de l’itinéraire', ['recalc']);
     let route = null, offline = false;
     try {
-      route = await this.#find(fix, this.destination, { course: fix.speed > 2 ? fix.course : null, avoid: this.avoid, blocked: this.#blocked });
+      route = await this.#find(fix, this.destination, this.#wish());
     } catch (e) {
-      offline = !(e?.status >= 400 && e.status < 500);
+      offline = !noWay(e);
     }
     if (turn !== this.#turn) return;
     this.#busy = false;

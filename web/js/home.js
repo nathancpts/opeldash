@@ -193,12 +193,23 @@ export class Home {
 
   /** Doigt laissé sur Maison ou Travail : changer l'adresse. */
   #longPress() {
-    let timer = 0;
+    let timer = 0, held = false;
     this.$.dest.addEventListener('pointerdown', (e) => {
       const slot = e.target.closest('[data-do="place"]')?.dataset.id;
       clearTimeout(timer);
-      if (slot) timer = setTimeout(() => this.model.emit('editPlace', slot), 650);
+      held = false;
+      if (slot) {
+        timer = setTimeout(() => {
+          held = true;
+          this.model.emit('editPlace', slot);
+        }, 650);
+      }
     });
+    // Le doigt se lève ensuite : ce n'est pas un toucher de plus, le trajet ne part pas.
+    this.$.dest.addEventListener('click', (e) => {
+      if (held) e.stopPropagation();
+      held = false;
+    }, { capture: true });
     for (const n of ['pointerup', 'pointercancel', 'pointermove']) {
       this.$.dest.addEventListener(n, (e) => (n === 'pointermove' && Math.abs(e.movementX) + Math.abs(e.movementY) < 4) || clearTimeout(timer));
     }

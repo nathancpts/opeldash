@@ -149,7 +149,7 @@ class Eta extends Emitter {
   async update(from, places, avoid) {
     if (this.#busy) return;
     for (const to of places.all.slice(0, 6)) {
-      const { id } = to, l = this.#last[id], spot = `${to.lat},${to.lon}`;
+      const { id } = to, l = this.#last[id], spot = [to.lat, to.lon, ...Object.values(avoid)].join();
       if (l && l.spot === spot) {
         const age = Date.now() - l.time;
         if (age < 90000 || (age < 600000 && distance(l.from, from) < 2500)) continue;
@@ -271,7 +271,12 @@ export class Model extends Emitter {
     // Le réseau revient : tout ce qui attendait une réponse repart, sans rien avoir à toucher.
     this.nav.on('again', () => this.guide(this.nav.destination, this.after, this.later));
     link.on('change', (up) => {
-      if (up) for (const s of [this.limits, this.weather, this.fuel, this.traffic, this.eta]) s.again();
+      if (up) {
+        for (const s of [this.limits, this.weather, this.fuel, this.traffic, this.eta]) s.again();
+        this.#retry = this.#tried = 0;
+        // Heure d'arrivée finale restée sans réponse.
+        if (this.after && this.nav.destination && !this.tail.length) this.#ahead([this.nav.destination, this.after, ...this.later]);
+      }
       touch();
     });
     this.traffic.on('change', () => {
@@ -380,6 +385,9 @@ export class Model extends Emitter {
   /** Position actuelle, sinon la dernière connue. */
   get here() { return this.gps.fix ?? this.#rough ?? PARIS; }
 
+  /** Sait-on où est la voiture, même à peu près ? */
+  get located() { return !!(this.gps.fix ?? this.#rough); }
+
   /** Prévient l'affichage qu'il y a du nouveau. */
   touch() { this.emit('refresh'); }
 
@@ -446,6 +454,8 @@ export class Model extends Emitter {
     this.#askCar();
     if (this.advice) this.#remind();
     this.#departure();
+    if (this.#due && link.up && this.time > this.#retry) this.#renew();
+    if (this.nav.phase === 'guiding' && this.time - this.#tried > 20000) this.#bypass();
     this.touch();
   }
 
@@ -716,9 +726,12 @@ export class Model extends Emitter {
     if (!this.settings.reroute || !this.nav.route) return;
     const along = this.nav.progress?.along ?? 0;
     const shut = this.hazards.find((h) => h.kind === 'closed' && h.start > along + 40 && !this.#avoided.has(h.id));
-    if (!shut) return;
+    if (!shut || this.demo) return;
+    this.#tried = Date.now();
     this.#avoided.add(shut.id);
-    const { ok } = await this.nav.detour(this.#points(shut));
+    const { ok, failed } = await this.nav.detour(this.#points(shut));
+    // Personne n'a répondu : elle est toujours devant, on redemandera dans quelques secondes.
+    if (failed) this.#avoided.delete(shut.id);
     if (ok) this.alerts.show('closed', 'Route barrée évitée', shut.road ?? shut.from ?? '', { seconds: 9, say: 'Route barrée devant. Nouvel itinéraire.', key: shut.id });
   }
 
@@ -727,22 +740,103 @@ export class Model extends Emitter {
     return [0.2, 0.5, 0.8].map((t) => line.position(a + (b - a) * t));
   }
 
+  #dodging = false;
   /** « Éviter » : on ne change de route que si elle fait vraiment gagner du temps. */
   async dodge(h) {
     const now = this.arrival;
-    if (!h || !now) return;
-    this.alerts.dismiss();
+    if (!h || !now || this.#dodging) return;
+    this.#dodging = true;
+    this.say('Recherche d’un autre chemin…', 12000);
     const better = (route) => {
       const other = route.time + delayAhead(placeOnRoute(this.traffic.incidents, route.line), 0);
       return h.kind === 'closed' || other < now.seconds - 45 ? now.seconds - other : null;
     };
-    const { ok, gain } = await this.nav.detour(this.#points(h), better);
+    const { ok, gain, failed } = await this.nav.detour(this.#points(h), better);
+    this.#dodging = false;
+    if (failed) {
+      this.say('Pas de réponse : reste sur ta route, et réessaie dans un instant');
+      return;
+    }
+    // Une autre alerte a pu prendre la place pendant la recherche.
+    if (this.alerts.current?.hazard?.id === h.id) this.alerts.dismiss();
     if (ok) {
-      const text = gain > 50 ? `Nouvel itinéraire : ${duration(gain)} de gagnées` : 'Nouvel itinéraire';
+      const text = gain > 50 ? `Nouvel itinéraire : ${duration(gain)} de moins` : 'Nouvel itinéraire';
       this.say(text);
       if (this.settings.voice) this.voice.say(text, { parts: gained(gain) });
+    } else this.say('Pas mieux ailleurs : reste sur ta route');
+  }
+
+  /** Moment du dernier essai pour contourner une route barrée. */
+  #tried = 0;
+  #planning = 0;
+  /** Un choix « Éviter » attend une réponse pour être appliqué, et l'heure du prochain essai. */
+  #due = false;
+  #retry = 0;
+
+  /** Péages, autoroutes ou ferries : le choix a changé pendant un trajet. Plusieurs boutons touchés de suite ne font qu'une demande. */
+  #replan() {
+    this.nav.avoid = this.avoid;
+    clearTimeout(this.#planning);
+    if (!this.demo && ['computing', 'failed', 'guiding'].includes(this.nav.phase)) this.#planning = setTimeout(() => this.#renew(), 600);
+  }
+
+  /** La route est refaite avec les nouveaux choix, tout de suite. L'ancienne reste à l'écran tant que l'autre n'est pas là. */
+  async #renew() {
+    const { nav } = this, to = nav.destination, before = this.arrival?.seconds ?? 0;
+    this.#due = false;
+    if (nav.phase === 'computing' || nav.phase === 'failed') {
+      this.guide(to, this.after, this.later);
+      return;
     }
-    else this.say('Pas mieux ailleurs : reste sur ta route');
+    if (nav.phase !== 'guiding') return;
+    if (this.after) this.#ahead([to, this.after, ...this.later]);
+    const { ok, failed } = await nav.renew();
+    if (nav.destination !== to || nav.phase !== 'guiding') return;
+    if (ok) {
+      const gap = (this.arrival?.seconds ?? before) - before, min = Math.abs(gap) < 60 ? 'même durée' : `${duration(Math.abs(gap))} de ${gap > 0 ? 'plus' : 'moins'}`;
+      this.say(`${this.avoid.tolls && nav.route.tolls ? 'Pas de route sans péage vers cette adresse' : 'Itinéraire refait'} : ${min}`, 6000);
+    } else if (failed) {
+      this.#due = true;
+      this.#retry = Date.now() + 20000;
+      this.say(link.up ? 'Pas de réponse : ta route change dès que possible' : 'Pas de réseau : ta route changera dès qu’il revient');
+    }
+  }
+
+  /**
+   * Les routes possibles d'ici à l'arrivée : { route, seconds, delay, meters, tolls, fare, now }. `now` : celle que tu suis.
+   * Rejette si personne ne répond.
+   */
+  async ways() {
+    const { nav } = this, found = await nav.choices(), { route: mine, progress: p } = nav, a = this.arrival;
+    if (!mine || !p || !a) return [];
+    const list = found.map((route) => {
+      const delay = delayAhead(placeOnRoute(this.traffic.incidents, route.line), 0), meters = route.line.length;
+      return { route, delay, meters, seconds: route.time + delay, tolls: route.tolls, fare: this.fare({ meters, seconds: route.time, paying: route.paying }), now: false };
+    });
+    // La tienne est souvent dans la liste : même longueur à peu près, et posée sur le tracé que tu suis.
+    const same = list.find((w) => Math.abs(w.meters - p.remaining) < Math.max(250, p.remaining * 0.03) && Array.from({ length: 20 }, (_, i) => mine.line.match(w.route.line.position((w.meters * (i + 1)) / 20))).every((m) => m && m.offset < 60));
+    if (same) Object.assign(same, { now: true, route: mine });
+    else list.unshift({ route: mine, delay: a.delay, meters: p.remaining, seconds: a.seconds, tolls: mine.tolls, fare: this.fare({ meters: p.remaining, seconds: p.seconds, paying: mine.paying * (p.remaining / Math.max(1, mine.line.length)) }), now: true });
+    return list.slice(0, 4);
+  }
+
+  /** Se garer près de l'arrivée : le parking devient l'arrivée. La suite d'un voyage à étapes ne change pas. */
+  park(place) {
+    const { nav, after, later } = this, to = nav.destination;
+    if (this.demo || !to || nav.phase !== 'guiding') {
+      this.go(place);
+      return;
+    }
+    this.emit('close');
+    this.guide(place, after, later);
+    this.say(`Tu te gares à ${written(distance(place, to))} de ${this.nameOf(to)}`, 6000);
+  }
+
+  /** « Je suis en route. » : le message à envoyer, sans aucune adresse. */
+  get news() {
+    const { arrival: a, after, later, tail } = this, more = !after ? 0 : tail.length > later.length ? tail.at(-1) : null;
+    if (!a || more === null) return null;
+    return `Je suis en route. J’arrive vers ${clock(this.time + (a.seconds + more) * 1000)}, dans ${duration(a.seconds + more)} environ.`;
   }
 
   #warn() {
@@ -761,6 +855,7 @@ export class Model extends Emitter {
     if (key === 'warn') this.#judge();
     if (key === 'look') this.#light();
     if (key === 'fuel' || key === 'engine' || key === 'power') this.refuel();
+    if (key.startsWith('avoid')) this.#replan();
     if (key === 'voice' && !this.settings.voice) this.voice.stop();
     if (key === 'player' || key === 'hush') this.#players();
     if (key === 'through') retune();
@@ -789,6 +884,8 @@ export class Model extends Emitter {
     if (this.later.length) store.set('later', this.later); else store.remove('later');
     this.#ahead([place, ...(after ? [after, ...this.later] : [])]);
     this.#avoided.clear();
+    this.#due = false;
+    clearTimeout(this.#planning);
     this.nav.avoid = this.avoid;
     this.nav.speaks = this.settings.voice;
     this.nav.start(place, this.gps.fix);

@@ -81,7 +81,10 @@ function bars(hours) {
 export function voyageResult(model, { halt = null } = {}) {
   const { voyage: v } = model, { result: r, ask } = v;
   if (!ask.to) return `<div class="hint">${icon('luggage', '7rem', 1.6)}<b>Où vas-tu ?</b><p>Choisis l’arrivée. Opel Dash calcule la durée avec les bouchons, les pleins ou les recharges, le prix, la météo sur la route et ce qui est prévu ce jour-là.</p><button class="main-button go-blue" data-ask="to">Choisir l’arrivée</button></div>`;
-  if (v.state === 'failed') return '<div class="hint"><b>Pas de réponse</b><p>Vérifie la connexion, puis réessaie.</p><button class="main-button ink" data-again>Réessayer</button></div>';
+  if (v.state === 'failed') {
+    return v.lost ? '<div class="hint"><b>Aucune route trouvée</b><p>Ces lieux ne sont pas reliés par la route. Change le départ, une étape ou l’arrivée.</p></div>'
+      : '<div class="hint"><b>Pas de réponse</b><p>Le calcul repart tout seul quand la connexion revient.</p><button class="main-button ink" data-again>Réessayer</button></div>';
+  }
   if (!r) return `<div class="hint">${icon('loader-circle', '6rem', 2.2).replace('class="', 'class="spin ')}<b>Calcul du voyage…</b></div>`;
   const jam = Math.round(r.delay / 60), facts = [
     [clock(r.end), `départ ${clock(r.start)}`], [duration(r.seconds), written(r.meters)],

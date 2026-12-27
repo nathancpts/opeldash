@@ -1,8 +1,8 @@
 // Préparer un voyage : étapes et rendez-vous, heure de départ, durée avec les bouchons, pleins ou recharges, temps qu'il fera
 // sur la route, et ce qu'il faut savoir ce jour-là. Tout est calculé depuis l'iPad, avec les mêmes services gratuits que le guidage.
-import { Emitter, query, request, store } from './base.js';
+import { Emitter, link, query, request, store } from './base.js';
 import { distance } from './geo.js';
-import { findRoute } from './route.js';
+import { findRoute, noWay } from './route.js';
 import { findStops, planStops, stopPlace } from './stops.js';
 import { nameStations } from './brands.js';
 
@@ -111,6 +111,8 @@ export class Voyage extends Emitter {
   ask = { ...EMPTY, ...store.get('voyage', {}) };
   /** idle, busy, ready, failed */
   state = 'idle';
+  /** Échec : aucune route n'existe entre ces lieux. Sinon, c'est une réponse qui manque. */
+  lost = false;
   /** { start, end, seconds, delay, meters, euros, tolls, need, level, items, gap, late, live } */
   result = null;
   /** Durée selon l'heure de départ : [{ time, seconds }]. */
@@ -133,6 +135,8 @@ export class Voyage extends Emitter {
     // Voyage déjà parti, ou jour passé : la feuille repart de zéro.
     if (this.ask.started || (this.ask.end && this.ask.end < Date.now())) this.ask = { ...EMPTY };
     this.ask.day ||= dayKey(Date.now());
+    // Resté sans réponse : le calcul repart tout seul quand le réseau revient.
+    link.on('change', (up) => up && this.state === 'failed' && !this.lost && this.compute(0));
   }
 
   /** Un voyage est prévu, et son départ n'est pas passé. */
@@ -167,8 +171,9 @@ export class Voyage extends Emitter {
     }
     this.state = 'busy';
     this.emit('change');
-    this.#timer = setTimeout(() => this.#work(turn).catch(() => {
+    this.#timer = setTimeout(() => this.#work(turn).catch((e) => {
       if (turn !== this.#turn) return;
+      this.lost = noWay(e) || e?.message === 'Aucune route';
       this.state = 'failed';
       this.emit('change');
     }), delay);

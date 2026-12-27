@@ -92,6 +92,7 @@ export function mapStyle(night, tone = 'blue') {
       hazard: { type: 'geojson', data: EMPTY },
       incidents: { type: 'geojson', data: EMPTY },
       energy: { type: 'geojson', data: EMPTY },
+      others: { type: 'geojson', data: EMPTY },
     },
     sky: {
       'sky-color': c.sky[0], 'horizon-color': c.sky[1], 'fog-color': c.sky[2],
@@ -129,6 +130,9 @@ export function mapStyle(night, tone = 'blue') {
         paint: { 'icon-opacity': night ? 0.6 : 0.75 },
       },
 
+      // « Autres routes » : celles que tu ne suis pas, plus discrètes, sous la tienne.
+      { id: 'others-casing', type: 'line', source: 'others', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': night ? '#0a0e17' : '#ffffff', 'line-width': wide(9.6, 7) } },
+      { id: 'others-line', type: 'line', source: 'others', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': night ? '#71819d' : '#8c9cb4', 'line-width': wide(6.6, 4) } },
       // Itinéraire sous les immeubles : il reste au sol, comme la route.
       ...['far', 'near'].flatMap((s) => [
         { id: s + '-glow', type: 'line', source: s, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': way[0], 'line-width': wide(22, 8), 'line-blur': wide(12, 4), 'line-opacity': night ? 0.34 : 0.2 } },

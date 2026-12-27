@@ -37,9 +37,9 @@ export function between(a, b, q) {
   };
 }
 
-/** Vue qui montre tout le trajet, le départ en bas et l'arrivée en haut. */
-export function wholeRoute(points, { w, h }, padding) {
-  const a = points[0], b = points[points.length - 1], up = bearing(a, b), t = (up * Math.PI) / 180, [s, c] = [Math.sin(t), Math.cos(t)];
+/** Vue qui montre tous ces points dans la place laissée libre. D'habitude un trajet : le départ en bas et l'arrivée en haut. */
+export function wholeRoute(points, { w, h }, padding, { up = bearing(points[0], points[points.length - 1]), pitch = 26, margin = 0.22, close = 16 } = {}) {
+  const t = (up * Math.PI) / 180, [s, c] = [Math.sin(t), Math.cos(t)];
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const p of points) {
     const [x, y] = flatten([p.lon, p.lat]), across = x * c + y * s, down = y * c - x * s;
@@ -49,8 +49,8 @@ export function wholeRoute(points, { w, h }, padding) {
     y1 = Math.max(y1, down);
   }
   const free = [Math.max(120, w - padding.left - padding.right), Math.max(120, h - padding.top - padding.bottom)], X = (x0 + x1) / 2, Y = (y0 + y1) / 2;
-  const zoom = Math.min(Math.log2(free[0] / Math.max(1e-9, x1 - x0) / 512), Math.log2(free[1] / Math.max(1e-9, y1 - y0) / 512)) - 0.22;
-  return { center: unflatten([X * c - Y * s, X * s + Y * c]), zoom: clamp(zoom, 4, 16), bearing: up, pitch: 26, padding };
+  const zoom = Math.min(Math.log2(free[0] / Math.max(1e-9, x1 - x0) / 512), Math.log2(free[1] / Math.max(1e-9, y1 - y0) / 512)) - margin;
+  return { center: unflatten([X * c - Y * s, X * s + Y * c]), zoom: clamp(zoom, 4, close), bearing: up, pitch, padding };
 }
 
 const lineString = (coordinates) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } });
@@ -62,6 +62,8 @@ export class ReliefMap {
   /** Vrai dès que la carte se voit. */
   drawn = false;
   #opening = null;
+  /** Secondes passées sans puce graphique, l'appli à l'écran. null : tout va bien. */
+  #dark = null;
   #active = false;
   #ready = false;
   #night = true;
@@ -129,7 +131,7 @@ export class ReliefMap {
       bearing: this.#view.bearing,
       pitch: this.#view.pitch,
       maxPitch: 70,
-      minZoom: 5,
+      minZoom: 4,
       attributionControl: false,
       dragRotate: false,
       pitchWithRotate: false,
@@ -143,6 +145,17 @@ export class ReliefMap {
     map.touchPitch.disable();
     map.doubleClickZoom.disable();
     map.on('styleimagemissing', () => {});
+    // L'iPad reprend parfois la puce graphique d'une appli restée derrière une autre. Quand il la rend, la carte et ses couches reviennent
+    // toutes seules ; la voiture est à refaire, et le verre de la feuille de style tient la place du verre liquide en attendant.
+    map.on('webglcontextlost', () => {
+      this.#ready = false;
+      this.#dark = 0;
+      this.model.lost();
+      this.liquid.onChange(false);
+    });
+    map.on('webglcontextrestored', () => { this.#dark = null; });
+    // L'iPad tourne pendant qu'on regarde les prix ou les routes : la carte se recadre dans sa nouvelle place libre.
+    map.on('resize', () => this.#survey && requestAnimationFrame(() => this.#look()));
     // Un morceau de carte manque : tiles.js le redemande dès que le réseau repasse, rien d'autre à faire.
     map.on('error', (e) => e.tile || e.sourceId || console.error(e.error));
     this.tiles.onBack = (list) => {
@@ -156,9 +169,10 @@ export class ReliefMap {
       this.#names();
       this.#calm();
       this.#paintFlow();
-      this.#paintHazards();
+      this.#paintHazards(true);
       this.#paintIncidents();
       this.#paintPins();
+      this.#paintOthers();
       this.#tint();
       if (!map.getLayer('car')) map.addLayer(this.model);
       this.liquid.attach(map);
@@ -181,10 +195,11 @@ export class ReliefMap {
     map.on('sourcedata', (e) => {
       if (!this.drawn && e.tile && e.sourceId === 'osm' && ++pieces === 3) setTimeout(drawn, 450);
     });
-    // Une étiquette de prix touchée : on montre cette station.
+    // Une étiquette touchée : on montre cette station, ou on prend cette route. Le tracé d'une autre route se touche aussi.
     map.on('click', (e) => {
       if (!this.#pins.length || !this.#ready) return;
-      const { x, y } = e.point, f = map.queryRenderedFeatures([[x - 14, y - 10], [x + 14, y + 16]], { layers: ['energy'] })[0];
+      const { x, y } = e.point, near = (layer, w, h) => map.queryRenderedFeatures([[x - w, y - h], [x + w, y + h + 4]], { layers: [layer] })[0];
+      const f = near('energy', 14, 10) ?? (this.#others.length ? near('others-line', 14, 14) : null);
       if (f) this.onPin?.(f.properties.id);
     });
     // Dès qu'un doigt touche la carte, l'appli arrête de la déplacer : sinon elle annulerait le geste à chaque image.
@@ -202,6 +217,16 @@ export class ReliefMap {
     }, { capture: true, passive: true });
     this.map = map;
     return map;
+  }
+
+  /** La puce graphique n'a jamais été rendue à cette carte : une neuve prend sa place. */
+  #renew() {
+    const old = this.map;
+    this.#dark = this.#tour = this.#blend = this.#grip = this.map = this.#opening = null;
+    this.#ready = false;
+    try { old.remove(); } catch { /* déjà perdue */ }
+    this.gl.replaceChildren();
+    this.open().then(() => this.map.resize()).catch(() => {});
   }
 
   show(on) {
@@ -308,13 +333,18 @@ export class ReliefMap {
     this.#paintHazards();
   }
 
-  #paintHazards() {
+  /** Ce qui est déjà dessiné. La même liste arrive chaque seconde : la carte n'a pas à se redessiner pour rien. */
+  #painted = null;
+
+  #paintHazards(fresh = false) {
     const line = this.#route?.line;
     if (!this.#ready) return;
     // Ce qui est déjà derrière la voiture disparaît avec le tracé.
-    const from = Math.max(0, this.#trimmed);
-    this.map.getSource('hazard')?.setData(collection(...(line ? this.#hazards : []).filter((h) => h.end - Math.max(h.start, from) > 8)
-      .map((h) => ({ ...lineString(line.slice(Math.max(h.start, from), h.end)), properties: { color: lineColor(h) } }))));
+    const from = Math.max(0, this.#trimmed), ahead = (line ? this.#hazards : []).map((h) => ({ start: Math.max(h.start, from), end: h.end, color: lineColor(h) })).filter((h) => h.end - h.start > 8);
+    const id = ahead.map((h) => [h.start | 0, h.end | 0, h.color].join()).join('|');
+    if (!fresh && id === this.#painted) return;
+    this.#painted = id;
+    this.map.getSource('hazard')?.setData(collection(...ahead.map((h) => ({ ...lineString(line.slice(h.start, h.end)), properties: { color: h.color } }))));
   }
 
   /** Toutes les perturbations des environs, avec leur bulle. */
@@ -342,19 +372,42 @@ export class ReliefMap {
 
   #paintPins() {
     if (!this.#ready) return;
+    // Vue de haut, la prochaine manœuvre n'est qu'un point : elle ne réserve plus sa place, les étiquettes passent.
+    if (this.map.getLayer('turn-room')) this.map.setLayoutProperty('turn-room', 'visibility', this.#pins.length ? 'none' : 'visible');
     this.map.getSource('energy')?.setData(collection(...this.#pins.map(({ id, lat, lon, label, look, rank }) => ({ type: 'Feature', properties: { id, label, look, rank }, geometry: { type: 'Point', coordinates: [lon, lat] } }))));
   }
 
-  /** Prend de la hauteur pour montrer ces points, dans la partie de l'écran laissée libre. */
-  survey(points, { left = 0, bottom = 0 } = {}) {
-    const { map } = this, { w, h } = this.#size;
+  #others = [];
+  /** « Autres routes » : [{ id, line }], dessinées sous la tienne. */
+  set others(list) {
+    this.#others = list ?? [];
+    this.#paintOthers();
+  }
+
+  #paintOthers() {
+    if (!this.#ready) return;
+    this.map.getSource('others')?.setData(collection(...this.#others.map(({ id, line }) => ({ ...lineString(line.points.map((p) => [p.lon, p.lat])), properties: { id } }))));
+  }
+
+  /** Ce qu'on regarde de haut, sans suivre la voiture : { points, place }. */
+  #survey = null;
+
+  /** Vue du dessus, nord en haut, où tous ces points se voient. `place()` : { left, bottom, top }, ce que les panneaux recouvrent, ou null. */
+  survey(points, place) {
     if (!this.#ready || !this.#active || points.length < 2) return;
     this.#endTour();
     this.#blend = this.#grip = null;
     this.following = false;
     this.#report();
-    const lat = points.map((p) => p.lat), lon = points.map((p) => p.lon), room = { top: 90, right: 70, bottom: Math.min(h * 0.6, bottom) + 60, left: Math.min(w * 0.62, left) + 70 };
-    map.fitBounds([[Math.min(...lon), Math.min(...lat)], [Math.max(...lon), Math.max(...lat)]], { padding: room, maxZoom: 15.4, pitch: 0, bearing: 0, duration: calm() ? 0 : 900, essential: true });
+    this.#survey = { points, place };
+    this.#look();
+  }
+
+  #look() {
+    const { points, place } = this.#survey ?? {}, covered = place?.();
+    if (!covered || !this.map) return;
+    const { left = 0, bottom = 0, top = 0 } = covered, room = { top: Math.max(90, top + 50), right: 60, bottom: bottom + 34, left: left + 60 };
+    this.map.easeTo({ ...wholeRoute(points, this.#size, room, { up: 0, pitch: 0, margin: 0.03, close: 15.4 }), duration: calm() ? 0 : 900, essential: true });
   }
 
   /** Routes dessinées à moins de 45 m d'une position : de quoi poser la voiture sur la bonne. */
@@ -416,7 +469,7 @@ export class ReliefMap {
     if (this.#tour?.asked) this.#comeDown();
     this.#extra = 0;
     this.following = true;
-    this.#grip = null;
+    this.#grip = this.#survey = null;
     if (this.map && this.car.here && away) {
       this.#settle();
       if (!now) this.#glide(0.85);
@@ -526,7 +579,7 @@ export class ReliefMap {
   #grab() {
     const { map } = this;
     this.#endTour();
-    this.#blend = null;
+    this.#blend = this.#survey = null;
     return (this.#grip ??= { zoom: map.getZoom(), center: map.getCenter(), touched: false });
   }
 
@@ -573,7 +626,8 @@ export class ReliefMap {
 
   tick(now, dt) {
     const { car, map } = this;
-    if (!this.#active || !map || !car.here) return;
+    if (this.#active && map && this.#dark !== null && (this.#dark += dt) > 5) this.#renew();
+    if (!this.#active || !this.map || this.#dark !== null || !car.here) return;
     if (this.#grip && !this.#hands && now > this.#wheel && !map.isMoving()) this.#release(now);
     // En roulant, la carte revient toute seule sur la voiture.
     if (!this.#centered && !this.#grip && !this.#pins.length && car.speed > 4 && now - this.#released > RETURN) this.follow();
@@ -632,7 +686,7 @@ export class ReliefMap {
     if (!this.#ready) return;
     this.#calm();
     this.#paintRoute(true);
-    this.#paintHazards();
+    this.#paintHazards(true);
   }
 
   /** Les routes se font plus discrètes pendant un guidage. */

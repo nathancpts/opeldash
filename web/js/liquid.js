@@ -151,7 +151,7 @@ export class Liquid {
     let id = this.day + ':' + Math.round(this.light);
     for (const el of this.source()) {
       const r = el.getBoundingClientRect();
-      if (r.width < 4 || r.height < 4 || r.right < -40 || r.left > innerWidth + 40) continue;
+      if (r.width < 4 || r.height < 4 || r.right < -40 || r.left > innerWidth + 40 || el.checkVisibility?.({ visibilityProperty: true }) === false) continue;
       const size = el.offsetWidth + 'x' + el.offsetHeight, moving = el.getAnimations?.().length > 0;
       let round = this.#radius.get(el);
       if (!round || round.size !== size) {

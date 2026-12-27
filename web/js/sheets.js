@@ -13,8 +13,10 @@ import { safe } from './music.js';
 import { DEMO_KEY, FREE, googlePage } from './details.js';
 import { FORMATS, asPlace, energySheet, garageSheet, pins, stopLine } from './energy-view.js';
 import { MODELS, findCars, isCity, money } from './garage.js';
+import { NEARBY, findNearby, kindOf, withDetours } from './nearby.js';
+import { Checkup } from './checkup.js';
 import { MARKS, SLOTS, markFor, searchPlaces, wazeWeb } from './places.js';
-import { signs, travelTime } from './route.js';
+import { article, signs, travelTime } from './route.js';
 import { FUELS } from './services.js';
 import { BODIES, PAINTS } from './vehicle.js';
 import { arrive, fromSpot, lastTouched, leave } from './spring.js';
@@ -28,9 +30,22 @@ import { VOICES } from './voice.js';
 /** Numéros de rubriques et boutons ronds au bout d'une ligne. */
 const small = (attrs, name, label) => `<button class="edit" ${attrs} aria-label="${label}">${icon(name, '2.3rem', 2.2)}</button>`;
 
-const line = ({ dot, color, title, detail = '', far = '', edit = '', attrs = '' }) => `<div class="line" role="button" ${attrs}>
-  <span class="dot ${color}">${icon(dot, '2.6rem', 2.3)}</span><div class="txt"><b class="cut">${safe(title)}</b>${detail ? `<span class="cut">${safe(detail)}</span>` : ''}</div>
+const line = ({ dot, color, title, detail = '', lead = '', far = '', edit = '', attrs = '' }) => `<div class="line" role="button" ${attrs}>
+  <span class="dot ${color}">${icon(dot, '2.6rem', 2.3)}</span><div class="txt"><b class="cut">${safe(title)}</b>${detail || lead ? `<span class="cut">${lead}${safe(detail)}</span>` : ''}</div>
   ${far ? `<span class="far">${far}</span>` : ''}${edit}</div>`;
+
+/** Point d'une route le plus loin des autres : c'est là que son étiquette se lit sans confusion. */
+function apart(line, from, others) {
+  const at = (t) => line.position(from + (line.length - from) * t), middle = at(0.5);
+  let best = middle, far = 0;
+  if (others.length) {
+    for (let i = 4; i <= 32; i++) {
+      const p = at(i / 40), d = Math.min(...others.map((o) => o.match(p)?.offset ?? 0));
+      if (d > far) [best, far] = [p, d];
+    }
+  }
+  return { lat: best.lat, lon: best.lon };
+}
 
 const away = (meters) => (meters < 20 ? 'ici' : written(meters));
 const row = (dot, title, detail, edit = '') => `<div class="line">${dot}<div class="txt"><b class="cut">${safe(title)}</b>${detail ? `<span class="cut">${safe(detail)}</span>` : ''}</div><span class="far" data-live></span>${edit}</div>`;
@@ -43,6 +58,8 @@ export class Sheets {
   /** Vrai quand on cherche un arrêt en route, et non une nouvelle destination. */
   #stop = false;
   #search = { text: '', results: [], state: 'idle', turn: 0, timer: 0 };
+  /** « Tester l'appli », dans Réglages › Appli. */
+  checkup = new Checkup();
 
   constructor(root, model, updates) {
     this.root = root;
@@ -73,12 +90,19 @@ export class Sheets {
     model.places.on('change', renew('destination', 'settings'));
     model.settings.on('change', () => this.#name && this.#fill());
     model.on('hazards', renew('hazards'));
-    // Recherche restée sans réponse : elle repart toute seule quand le réseau revient.
+    // Ce qui est resté sans réponse repart tout seul quand le réseau revient.
     link.on('change', (up) => {
-      const field = up && this.#search?.state === 'failed' && this.root.querySelector('.field input[type=search]');
-      if (field) field.dispatchEvent(new Event('input', { bubbles: true }));
+      if (!up) return;
+      if (this.#name === 'ways' && this.#roads.state === 'failed') this.#loadWays();
+      if (this.#name === 'place' && (this.#details === null || !this.#eta)) this.#look(this.#arg, 'place');
+      const field = this.#search?.state === 'failed' && this.root.querySelector('.field input[type=search]');
+      if (field && this.#search.near) this.#around(this.#search.near);
+      else if (field) field.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    model.nav.on('progress', renew('stages', 'hazards')).on('change', () => this.#name === 'stages' && model.nav.phase !== 'guiding' && this.close());
+    model.nav.on('progress', renew('stages', 'hazards')).on('change', () => ['stages', 'ways'].includes(this.#name) && model.nav.phase !== 'guiding' && this.close());
+    // Route refaite pendant qu'on choisit (péages évités, route quittée) : les choix sont redemandés depuis ici.
+    model.on('route', (r) => { if (r && this.#name === 'ways' && !this.#choosing) this.#loadWays(); });
+    this.checkup.on('change', renew('settings'));
     model.on('traffic', renew('settings'));
     model.spotify.on('link', renew('settings'));
     updates.on('change', renew('settings'));
@@ -115,12 +139,16 @@ export class Sheets {
     this.#arg = arg;
     if (name === 'destination' && !back) this.#stop = !!arg?.stop; else if (!again) this.#stop = false;
     this.#help = this.#packed = false;
+    // Une adresse se modifie depuis la recherche, depuis les réglages ou depuis l'accueil : on y revient ensuite.
+    if (name === 'keep' || name === 'address') {
+      if (['settings', 'destination', null].includes(from)) this.#origin = from; else if (from === 'place') this.#origin = 'destination';
+    } else if (name !== 'place') this.#origin = null;
     document.body.classList.add('sheeted');
     this.model.touch();
     const title = {
       destination: this.#stop ? 'Ajouter un arrêt' : 'Où va-t-on ?', address: arg?.pick ? { from: 'D’où pars-tu ?', to: 'Où vas-tu ?' }[arg.pick] ?? 'Quelle étape ?' : arg?.id in SLOTS ? `Adresse : ${SLOTS[arg.id].title}` : arg?.id ? 'Changer l’adresse' : 'Ajouter une adresse',
       keep: arg?.id ? 'Modifier l’adresse' : 'Enregistrer cette adresse', place: arg?.label ?? arg?.name, fuel: 'Énergie', garage: arg?.first ? 'Quelle est ta voiture ?' : 'Ta voiture', settings: 'Réglages',
-      noWaze: 'Waze ne s’est pas ouvert', voyage: 'Préparer un voyage', hazards: 'Sur ton trajet', stages: `Vers ${this.model.nameOf(this.model.nav.destination)}`,
+      noWaze: 'Waze ne s’est pas ouvert', voyage: 'Préparer un voyage', hazards: 'Sur ton trajet', stages: `Vers ${this.model.nameOf(this.model.nav.destination)}`, ways: 'Choisir la route',
     }[name];
     const search = name === 'destination' || name === 'address';
     if (name === 'settings' && arg) this.#room = arg;
@@ -130,13 +158,13 @@ export class Sheets {
     this.#unmap(name);
     if (search && !back) this.#search = { text: '', results: [], state: 'idle', turn: this.#search.turn + 1, timer: 0 };
     if (name === 'place') this.#look(arg, from);
-    const canReturn = (name === 'place' && this.#from) || arg?.pick, field = search ? `<label class="field">${icon('search', '2.8rem', 2.6)}<input type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Chercher un lieu" value="${safe(this.#search.text)}">${CLEAR}</label>`
+    const canReturn = (name === 'place' && this.#from) || arg?.pick || name === 'ways', field = search ? `<label class="field">${icon('search', '2.8rem', 2.6)}<input type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Chercher un lieu" value="${safe(this.#search.text)}">${CLEAR}</label>`
       : name === 'keep' ? `<label class="field">${icon('tag', '2.6rem', 2.3)}<input type="text" name="label" data-case="words" enterkeyhint="done" maxlength="28" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Son nom : Maman, Salle de sport…" value="${safe(arg.label ?? '')}">${CLEAR}</label>`
       : name === 'garage' ? `<label class="field">${icon('car', '2.8rem', 2.3)}<input type="text" name="model" enterkeyhint="done" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Chercher : Sandero, Corsa, Renault 5…" value="">${CLEAR}</label>` : '';
     this.root.innerHTML = `<div class="scrim" data-close></div><section class="sheet glass ${name}" role="dialog" aria-label="${safe(title)}">
       <header>${canReturn ? `<button class="return" data-return aria-label="Retour">${icon('chevron-left', '3rem', 2.6)}</button>` : ''}<h2>${safe(title)}</h2><button class="close" data-close aria-label="Fermer" style="align-self:center">${icon('x', '2.3rem', 2.9)}</button></header>
       ${field}
-      ${(name === 'destination' && !this.#stop) || name === 'fuel' ? '<div class="via"></div>' : ''}${name === 'settings' ? '<div class="halves"><nav class="rooms"></nav><div class="body"></div></div>' : name === 'voyage' ? '<div class="halves"><div class="form"></div><div class="body"></div></div>' : '<div class="body"></div>'}</section>`;
+      ${(name === 'destination' && !this.#stop) || name === 'fuel' || name === 'ways' ? '<div class="via"></div>' : ''}${name === 'settings' ? '<div class="halves"><nav class="rooms"></nav><div class="body"></div></div>' : name === 'voyage' ? '<div class="halves"><div class="form"></div><div class="body"></div></div>' : '<div class="body"></div>'}</section>`;
     // D'une feuille à l'autre : le fond reste, seul le contenu glisse.
     if (again) {
       this.root.firstElementChild.style.animation = 'none';
@@ -150,6 +178,10 @@ export class Sheets {
       input.setSelectionRange?.(input.value.length, input.value.length);
     }
     if (name === 'fuel') this.model.refuel();
+    if (name === 'ways') {
+      this.#roads.list = [];
+      this.#loadWays();
+    }
     this.#fill();
     if (name === 'voyage' && from !== 'address') this.model.voyage.compute(0);
     if (again) return;
@@ -161,6 +193,15 @@ export class Sheets {
 
   /** Bouton d'où la fenêtre est sortie. */
   #door = null;
+  /** D'où l'on est venu modifier une adresse : « settings », « destination », ou null pour l'accueil. */
+  #origin = null;
+
+  /** L'adresse est enregistrée ou supprimée : retour là d'où l'on venait. */
+  #backHome() {
+    if (this.#origin === 'settings') this.open('settings', 'places');
+    else if (this.#origin === 'destination') this.open('destination', { stop: this.#stop });
+    else this.close();
+  }
 
   close() {
     if (!this.#name) return;
@@ -182,7 +223,7 @@ export class Sheets {
     // On ne retire pas le champ que tu es en train de remplir.
     if (this.#name === 'settings' && ['driver', 'tomtom', 'google'].includes(document.activeElement?.name)) return;
     const top = body.scrollTop, secret = 'input[type="password"]', typed = body.querySelector(secret)?.value;
-    ({ destination: () => this.#places(body), address: () => this.#places(body), fuel: () => this.#energy(body), garage: () => this.#garage(body), settings: () => this.#settings(body), hazards: () => this.#hazards(body), stages: () => this.#stages(body), voyage: () => this.#voyage(body), noWaze: () => this.#noWaze(body), place: () => this.#place(body), keep: () => this.#naming(body) })[this.#name]();
+    ({ destination: () => this.#places(body), address: () => this.#places(body), fuel: () => this.#energy(body), garage: () => this.#garage(body), settings: () => this.#settings(body), hazards: () => this.#hazards(body), stages: () => this.#stages(body), voyage: () => this.#voyage(body), noWaze: () => this.#noWaze(body), place: () => this.#place(body), keep: () => this.#naming(body), ways: () => this.#ways(body) })[this.#name]();
     body.scrollTop = top;
     const field = body.querySelector(secret);
     if (typed && field) field.value = typed;
@@ -202,13 +243,19 @@ export class Sheets {
       dot: p.mark, color: MARKS[p.mark]?.color ?? 'c-yellow', title: p.label, detail: [p.label === p.name ? '' : p.name, p.detail].filter(Boolean).join(', '), far: written(distance(here, p)),
       attrs: `data-mine="${p.id}"`, edit: pick ? '' : small(`data-edit="${p.id}"`, 'pencil', 'Modifier'),
     });
+    if (this.#search.near) {
+      body.innerHTML = this.#nearby();
+      return;
+    }
+    const chips = !going ? '' : `<div class="near">${Object.entries(NEARBY).map(([k, n]) => `<button data-near="${k}">${icon(n.icon, '2.3rem', 2.2)}${n.title}</button>`).join('')}</div>`;
     const typedText = text.trim();
     if (typedText) {
-      const own = places.match(typedText), long = typedText.length >= 3;
+      const own = places.match(typedText), long = typedText.length >= 3, kind = going ? kindOf(typedText) : null;
+      const hint = kind ? `<div class="group">${line({ dot: NEARBY[kind].icon, color: NEARBY[kind].color, title: NEARBY[kind].title, detail: !this.#stop ? 'Autour de toi' : kind === 'parking' ? 'Près de l’arrivée' : 'Sur ta route', attrs: `data-near="${kind}"` })}</div>` : '';
       const found = long ? results.map((r, i) => line({ dot: r.icon ?? 'map-pin', color: 'c-red', title: r.name, detail: r.detail, far: written(distance(here, r)), attrs: `data-result="${i}"`, edit: going ? small(`data-star="${i}"`, 'bookmark-plus', 'Enregistrer') : '' })) : [];
-      body.innerHTML = (own.length ? `<h3>Mes adresses</h3><div class="group">${own.map(mine).join('')}</div>` : '')
+      body.innerHTML = hint + (own.length ? `<h3>Mes adresses</h3><div class="group">${own.map(mine).join('')}</div>` : '')
         + (found.length ? `${own.length ? '<h3>Autres lieux</h3>' : ''}<div class="group">${found.join('')}</div>`
-          : own.length && !long ? '' : `<div class="empty">${state === 'busy' ? 'Recherche…' : state === 'failed' ? 'Recherche impossible sans connexion' : long ? 'Aucun résultat' : 'Continue d’écrire…'}</div>`);
+          : (own.length || hint) && !long ? '' : `<div class="empty">${state === 'busy' ? 'Recherche…' : state === 'failed' ? 'Recherche impossible sans connexion' : long ? 'Aucun résultat' : 'Continue d’écrire…'}</div>`);
       return;
     }
     const add = line({ dot: 'map-pin-plus', color: 'c-grey', title: 'Ajouter une adresse', detail: 'Autant que tu veux, avec le nom de ton choix', attrs: 'data-new' });
@@ -217,11 +264,70 @@ export class Sheets {
     if (pick && (places.all.length || pick === 'from')) {
       body.innerHTML = `<div class="group">${pick === 'from' ? line({ dot: 'map-pin', color: 'c-blue', title: 'Ma position', detail: 'Là où est la voiture en ce moment', attrs: 'data-here' }) : ''}${places.all.map(mine).join('')}</div>`;
     } else body.innerHTML = '';
+    const scrolled = this.#slid;
     // Voyage déjà préparé : en premier, avec son heure.
     if (going && plan && !this.#stop) body.innerHTML = `<div class="group">${line({ dot: 'luggage', color: 'c-violet', title: `Voyage vers ${this.model.nameOf(plan.to)}`, detail: `${whenText(plan)}, arrivée vers ${clock(plan.end)}`.replace(/^./, (c) => c.toUpperCase()), attrs: 'data-open="voyage"' })}</div>`;
-    body.innerHTML += (going ? `<div class="group">${places.all.map(mine).join('')}${empty}${add}${line({ dot: 'fuel', color: 'c-green', title: 'Énergie', detail: this.model.garage.electric ? 'Bornes de recharge et leur prix' : 'Prix des carburants autour de toi', attrs: 'data-open="fuel"' })}</div>` : '')
+    body.innerHTML += chips + (going ? `<div class="group">${places.all.map(mine).join('')}${empty}${add}${line({ dot: 'fuel', color: 'c-green', title: 'Énergie', detail: this.model.garage.electric ? 'Bornes de recharge et leur prix' : 'Prix des carburants autour de toi', attrs: 'data-open="fuel"' })}</div>` : '')
       + (places.recents.length
         ? `<h3>Récents</h3><div class="group">${places.recents.map((p, i) => line({ dot: 'clock', color: 'c-violet', title: p.name, detail: p.detail, far: written(distance(here, p)), attrs: `data-recent="${i}"`, edit: going ? small(`data-pin="${i}"`, 'bookmark-plus', 'Enregistrer') + small(`data-forget="${i}"`, 'x', 'Retirer') : '' })).join('')}</div>` : '');
+    // La rangée de catégories reste où le doigt l'a laissée.
+    const near = body.querySelector('.near');
+    if (near) {
+      near.scrollLeft = scrolled;
+      near.addEventListener('scroll', () => { this.#slid = near.scrollLeft; }, { passive: true });
+    }
+  }
+
+  #slid = 0;
+
+  /** « Parkings », « Restaurants »… : autour d'ici, le long de la route si on cherche un arrêt, ou près de l'arrivée pour se garer. */
+  async #around(kind) {
+    const { model } = this, { nav, here } = model, s = this.#search, turn = ++s.turn, p = this.#stop && nav.phase === 'guiding' ? nav.progress : null;
+    clearTimeout(s.timer);
+    Object.assign(s, { text: NEARBY[kind].title, near: kind, where: !p ? 'here' : kind === 'parking' ? 'goal' : 'way', results: [], state: 'busy' });
+    const field = this.root.querySelector('.field input');
+    if (field) {
+      field.value = s.text;
+      field.blur();
+    }
+    this.#fill();
+    this.root.querySelector('.body').scrollTop = 0;
+    // Position encore inconnue : « autour de toi » n'aurait pas de sens.
+    if (s.where === 'here' && !model.located) {
+      s.state = 'lost';
+      this.#fill();
+      return;
+    }
+    const still = () => turn === s.turn && s === this.#search, show = (list, state) => {
+      if (!still()) return;
+      Object.assign(s, { results: list, state });
+      if (this.#name === 'destination' || this.#name === 'address') this.#fill();
+    };
+    try {
+      if (s.where === 'goal') {
+        const list = await findNearby(kind, { here, goal: nav.destination });
+        show(list.map((x) => ({ ...x, park: true })), 'done');
+      } else if (s.where === 'way') {
+        const { line } = nav.route, pace = p.seconds / Math.max(1, p.remaining), start = Date.now();
+        const list = await findNearby(kind, { here, route: { line, along: p.along, timeAt: (at) => start + (at - p.along) * pace * 1000, fast: model.gps.kmh > 85 } });
+        show(list, 'done');
+        if (list.length && still()) show(await withDetours(list, line), 'done');
+      } else show(await findNearby(kind, { here }), 'done');
+    } catch {
+      show([], 'failed');
+    }
+  }
+
+  /** Ce qui a été trouvé : le nom, s'il est ouvert, ce qui aide à choisir, et la distance. */
+  #nearby() {
+    const { near, where, results, state } = this.#search, k = NEARBY[near], to = this.model.nav.destination;
+    const title = { here: 'Autour de toi, le plus proche d’abord', way: 'Sur ta route, dans l’ordre où tu y passes', goal: `Près de l’arrivée${to ? `, ${safe(this.model.nameOf(to))}` : ''}` }[where];
+    const rows = results.map((r, i) => {
+      const open = r.now ? `<em class="${r.now.open ? 'green' : 'red'}">${safe(r.now.text)}</em>` : '', aside = r.detour ? (r.detour.seconds > 100 ? `détour ${duration(r.detour.seconds)}` : 'sur ta route') : '';
+      const said = [aside, r.about, r.detail].filter(Boolean).join(' · '), detail = open ? said : said.charAt(0).toUpperCase() + said.slice(1);
+      return line({ dot: k.icon, color: k.color, title: r.name, lead: open + (open && detail ? ' · ' : ''), detail, far: written(r.away), attrs: `data-result="${i}"`, edit: this.#name === 'destination' && !this.#stop ? small(`data-star="${i}"`, 'bookmark-plus', 'Enregistrer') : '' });
+    });
+    return `<h3>${title}</h3>${rows.length ? `<div class="group">${rows.join('')}</div>` : `<div class="empty">${state === 'busy' ? 'Recherche…' : state === 'failed' ? 'Pas de réponse. La recherche repart dès que la connexion revient' : state === 'lost' ? 'L’iPad cherche encore où il est. Réessaie dans un instant' : where === 'way' ? 'Rien trouvé devant toi sur cette route' : 'Rien trouvé dans les environs'}</div>`}<p class="foot">D’après OpenStreetMap : les horaires peuvent avoir changé.</p>`;
   }
 
   #input(e) {
@@ -248,6 +354,7 @@ export class Sheets {
     if (e.target.type !== 'search') return;
     const s = this.#search;
     s.text = e.target.value;
+    s.near = null;
     clearTimeout(s.timer);
     const turn = ++s.turn;
     if (s.text.trim().length < 3) {
@@ -284,7 +391,7 @@ export class Sheets {
     const { id = null } = this.#arg ?? {}, { places } = this.model, old = id ? places.find(id) : null;
     if (id && (old || id in SLOTS)) {
       places.keep(p, { id, label: old?.label, mark: old?.mark });
-      this.close();
+      if (this.#origin === 'settings') this.#backHome(); else this.close();
       this.model.say(`${old?.label ?? SLOTS[id].title} : ${p.name}`);
       return;
     }
@@ -353,7 +460,7 @@ export class Sheets {
     const { place, id = null, label, mark } = this.#arg, title = label?.trim();
     this.model.places.keep(place, { id, label: title, mark });
     this.model.say(`${title || place.name} : enregistré`);
-    this.open('destination', { stop: this.#stop });
+    this.#backHome();
   }
 
   // -------------------------------------------------------------- Fiche d'un lieu
@@ -388,7 +495,7 @@ export class Sheets {
     body.innerHTML = `${d === undefined ? '<div class="photos wait"><i></i></div>' : photos.length ? `<div class="photos">${photos.map((x) => `<figure><img src="${safe(x.src)}" alt="" loading="lazy" draggable="false">${x.by ? `<figcaption>${safe(x.by)}</figcaption>` : ''}</figure>`).join('')}</div>` : ''}
       ${facts.length ? `<div class="facts">${facts.join('<i>·</i>')}</div>` : ''}
       <div class="spot"><span class="cut">${safe([mine && mine.label !== p.name ? p.name : '', d?.address || p.detail].filter(Boolean).join(', '))}</span>${d?.now ? `<b class="${d.now.open ? 'green' : 'red'}">${safe(d.now.text)}</b>` : ''}</div>
-      <div class="goes"><button class="main-button go-blue" data-go>${icon(this.#stop ? 'map-pin-plus' : 'navigation', '2.4rem', 2.4)}${this.#stop ? 'Ajouter l’arrêt' : 'Y aller'}<span>${(this.#eta ? [duration(this.#eta.seconds), written(this.#eta.meters), cost && `environ ${money(cost.euros)}`] : [written(distance(here, p))]).filter(Boolean).join(' · ')}</span></button>
+      <div class="goes"><button class="main-button go-blue" data-go>${icon(p.park ? 'square-parking' : this.#stop ? 'map-pin-plus' : 'navigation', '2.4rem', 2.4)}${p.park ? 'Se garer ici' : this.#stop ? 'Ajouter l’arrêt' : 'Y aller'}<span>${(this.#eta ? [duration(this.#eta.seconds), written(this.#eta.meters), cost && `environ ${money(cost.euros)}`] : [written(distance(here, p))]).filter(Boolean).join(' · ')}</span></button>
         ${this.#stop ? '' : `<button class="big" data-plan aria-label="Préparer ce voyage">${icon('luggage', '2.7rem', 2.1)}</button>`}
         <button class="big" ${mine ? `data-edit="${mine.id}"` : 'data-save'} aria-label="${mine ? 'Modifier' : 'Enregistrer'}">${icon(mine ? 'bookmark' : 'bookmark-plus', '2.7rem', 2.2)}</button>
         ${tel ? `<a class="big" href="tel:${tel}" aria-label="Appeler">${icon('phone', '2.6rem', 2.2)}</a>` : ''}${site ? `<a class="big" href="${safe(site)}" target="_blank" rel="noopener" aria-label="Site web">${icon('globe', '2.6rem', 2.1)}</a>` : ''}</div>
@@ -411,32 +518,107 @@ export class Sheets {
     this.root.querySelector('.via').innerHTML = view.via;
     body.innerHTML = view.body;
     document.body.classList.add('mapped');
+    this.#mapped = 'fuel';
     if (!model.garage.electric) model.fuel.named();
     model.emit('pins', list);
     const id = [model.garage.electric, model.settings.fuel, this.everything, list.length > 0].join();
     if (!list.length || id === this.#surveyed) return;
     this.#surveyed = id;
     // La carte recule pour montrer les moins chères et les plus proches, à côté du panneau.
-    requestAnimationFrame(() => {
-      const sheet = this.root.querySelector('.sheet')?.getBoundingClientRect(), wide = innerWidth > innerHeight;
-      if (sheet) model.emit('survey', [model.here, ...list.slice(0, 8)], wide ? { left: sheet.width + 14 } : { bottom: innerHeight - sheet.top });
-    });
+    this.#frame([model.here, ...list.slice(0, 8)]);
   }
 
-  /** La feuille « Énergie » se ferme : les prix quittent la carte, qui revient sur la voiture. */
+  /** Feuille qui partage l'écran avec la carte : « fuel », « ways », ou null. */
+  #mapped = null;
+
+  /** La carte montre ces points dans la partie que le panneau laisse libre. */
+  #frame(points) {
+    requestAnimationFrame(() => this.#mapped && this.model.emit('survey', points, () => this.#covered()));
+  }
+
+  /** Ce que le panneau recouvre : le côté gauche de la carte, ou le bas. */
+  #covered() {
+    const n = this.#mapped && this.root.querySelector('.sheet:not(.leaving-sheet)'), edge = (s, k) => document.querySelector(s)?.getBoundingClientRect()[k];
+    if (!n) return null;
+    // Sa place une fois posé : pendant qu'il arrive, il n'y est pas encore.
+    const { offsetLeft: x, offsetTop: y, offsetWidth: w } = n;
+    if (w > innerWidth * 0.7) return { bottom: innerHeight - y, top: edge('.turncard:not([hidden])', 'bottom') };
+    // Panneau à côté : l'heure reste en haut, les boutons de la carte et le compteur en bas. Rien d'utile ne doit passer derrière eux.
+    return { left: x + w, top: edge('.clock', 'bottom'), bottom: document.body.classList.contains('stacked') ? 0 : innerHeight - (edge('.mapbar', 'top') ?? innerHeight) };
+  }
+
+  /** Cette feuille se ferme : les étiquettes et les autres routes quittent la carte, qui revient sur la voiture. */
   #unmap(next = null) {
-    if (next === 'fuel' || !document.body.classList.contains('mapped')) return;
+    if (!this.#mapped || next === this.#mapped) return;
+    this.#mapped = null;
     document.body.classList.remove('mapped');
     this.#surveyed = '';
+    this.model.emit('ways', null);
     this.model.emit('pins', null);
   }
 
-  /** Prix touché sur la carte : sa ligne s'ouvre dans la liste. */
+  /** Étiquette touchée sur la carte : sa ligne s'ouvre dans la liste, ou cette route devient la tienne. */
   pick(id) {
+    if (this.#name === 'ways') this.#take(+id.slice(1));
     if (this.#name !== 'fuel') return;
     this.pumped = this.pumped === id ? null : id;
     this.#fill();
     this.root.querySelector('.pump.on')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+
+  // -------------------------------------------------------------- Autres routes
+
+  #roads = { state: 'idle', list: [], turn: 0 };
+  /** Vrai le temps que ta route s'installe : la liste ne se redemande pas pour autant. */
+  #choosing = false;
+
+  async #loadWays() {
+    const w = this.#roads, turn = ++w.turn;
+    w.state = 'busy';
+    this.#fill();
+    const list = await this.model.ways().catch(() => null);
+    if (turn !== w.turn || this.#name !== 'ways') return;
+    Object.assign(w, { state: list ? 'ready' : 'failed', list: list ?? [] });
+    this.#fill();
+    if (w.list.length) this.#trace();
+  }
+
+  #ways(body) {
+    const { model } = this, { settings: s, time, garage } = model, { state, list } = this.#roads;
+    document.body.classList.add('mapped');
+    this.#mapped = 'ways';
+    this.root.querySelector('.via').innerHTML = `<div class="chips"><span>Éviter</span>${[['avoidTolls', 'Péages'], ['avoidHighways', 'Autoroutes'], ['avoidFerries', 'Ferries']].map(([k, t]) => `<button data-toggle="${k}" class="${s[k] ? 'on' : ''}" aria-pressed="${s[k]}">${t}</button>`).join('')}</div>`;
+    const least = (of) => Math.min(...list.map(of)), fast = least((w) => w.seconds), quick = list.find((w) => w.seconds === fast), short = least((w) => w.meters), price = (w) => (w.fare ? w.fare.euros + w.fare.tolls : NaN), cheap = least(price), several = list.length > 1;
+    const row = (w, i) => {
+      const tags = [several && w.seconds === fast ? 'La plus rapide' : '', several && w.meters === short && w.meters < quick.meters - Math.max(500, quick.meters * 0.04) ? 'La plus courte' : '', several && price(w) === cheap && list.some((x) => price(x) - cheap > 1) ? 'La moins chère' : ''].filter(Boolean);
+      const cost = [w.tolls ? (w.fare?.tolls >= 0.5 ? `${money(w.fare.tolls)} de péage` : 'Avec péage') : list.some((x) => x.tolls) ? 'Sans péage' : '', w.fare ? `${money(w.fare.euros)} ${garage.electric ? 'de recharge' : 'de carburant'}` : '', w.delay >= 60 ? `dont ${duration(w.delay)} de bouchons` : ''].filter(Boolean).join(' · ');
+      return `<div class="line road1 ${w.now ? 'on' : ''}" role="button" data-way="${i}"><span class="dot ${w.now ? 'c-blue' : 'c-grey'}">${icon(w.now ? 'check' : 'route', '2.6rem', w.now ? 3 : 2.3)}</span><div class="txt"><b class="wide">${duration(w.seconds)}<small>arrivée ${clock(time + w.seconds * 1000)} · ${written(w.meters)}</small></b>
+        ${w.route.via?.length ? `<span class="wrap">par ${safe(w.route.via.map(article).join(' et '))}</span>` : ''}${tags.length || cost ? `<span class="wrap">${tags.length ? `<em>${tags.join(', ')}</em>${cost ? ' · ' : ''}` : ''}${cost}</span>` : ''}</div><span class="far">${w.seconds - fast >= 60 ? `+${duration(w.seconds - fast)}` : ''}</span></div>`;
+    };
+    body.innerHTML = list.length ? `<div class="group ${state === 'busy' ? 'fresh' : ''}">${list.map(row).join('')}</div>${several ? '' : '<p class="foot">Pas d’autre route intéressante pour ce trajet.</p>'}`
+      : `<div class="empty">${state === 'failed' ? 'Pas de réponse. La recherche repart dès que la connexion revient' : 'Recherche des autres routes…'}</div>`;
+    const sheet = body.parentElement;
+    if (!sheet.querySelector(':scope > .acts')) sheet.insertAdjacentHTML('beforeend', '<div class="acts"><button class="main-button go-blue" data-close style="grid-column:1/-1">C’est bon</button></div>');
+  }
+
+  /** Les routes sur la carte : la tienne en couleur, les autres en gris, et la durée de chacune là où elle passe seule. */
+  #trace(frame = true) {
+    const { model } = this, { list } = this.#roads, from = (w) => (w.now ? model.nav.progress?.along ?? 0 : 0);
+    model.emit('ways', list.flatMap((w, i) => (w.now ? [] : [{ id: 'w' + i, line: w.route.line }])));
+    model.emit('pins', list.map((w, i) => ({ id: 'w' + i, ...apart(w.route.line, from(w), list.filter((x) => x !== w).map((x) => x.route.line)), label: duration(w.seconds), look: w.now ? 'on' : 'plain', rank: w.now ? -1 : i })));
+    if (frame) this.#frame(list.flatMap(({ route: { line } }, k) => Array.from({ length: 41 }, (_, i) => line.position(from(list[k]) + ((line.length - from(list[k])) * i) / 40))));
+  }
+
+  /** Route touchée, dans la liste ou sur la carte : c'est elle qu'on suit, tout de suite. On peut encore changer d'avis. */
+  #take(i) {
+    const { list } = this.#roads, w = list[i];
+    if (!w || w.now) return;
+    this.#choosing = true;
+    this.model.nav.choose(w.route);
+    this.#choosing = false;
+    for (const x of list) x.now = x === w;
+    this.#fill();
+    this.#trace(false);
   }
 
   // -------------------------------------------------------------- Ta voiture
@@ -503,7 +685,7 @@ export class Sheets {
 
   /** Ce qu'il reste à faire, dans l'ordre : chaque manœuvre et chaque perturbation, avec sa distance depuis la voiture. */
   #stages(body) {
-    const { nav, alerts, arrival, time, after, later, garage, advice, tail } = this.model, p = nav.progress, name = this.model.nameOf(nav.destination), next = after ? [after, ...later] : [];
+    const { nav, alerts, arrival, time, after, later, garage, advice, tail, settings, demo } = this.model, p = nav.progress, name = this.model.nameOf(nav.destination), next = after ? [after, ...later] : [];
     if (!p) return;
     const cost = this.model.fare({ meters: p.remaining, seconds: p.seconds, paying: nav.route.paying * (p.remaining / nav.route.line.length) });
     const list = [...nav.route.steps.slice(p.index).filter((s) => !s.leaving).map((step) => ({ at: step.at, step })), ...alerts.ahead.map((h) => ({ at: Math.max(p.along, h.start), h }))].sort((a, b) => a.at - b.at);
@@ -513,8 +695,9 @@ export class Sheets {
     const advised = !advice ? '' : advice.state === 'busy' ? `<h3>${fuel}</h3><div class="group"><div class="empty">Recherche des meilleurs endroits sur ta route…</div></div>`
       : spots.length ? `<h3>${fuel}, avec ce qu’il te reste</h3><div class="group">${spots.map((s) => stopLine(s, garage.electric, '<span data-live></span>', `data-add="${safe(s.id)}"`, small(`data-add="${safe(s.id)}"`, 'plus', 'Ajouter cet arrêt'))).join('')}</div>`
         : `<h3>${fuel}</h3><div class="group"><div class="empty">Rien trouvé sur ta route pour l’instant. Le bouton Énergie montre ce qu’il y a autour de toi.</div></div>`;
-    this.#list(body, list.map(({ at, h }) => h?.id ?? at | 0).join() + !!cost + advice?.state + spots.map((s) => s.id + s.brand) + next.length, () => `<div class="recap ${cost ? 'four' : ''}">${facts.filter((_, i) => i % 2 === 0).map(() => '<div><b class="wide" data-live></b><span data-live></span></div>').join('')}</div>
+    this.#list(body, list.map(({ at, h }) => h?.id ?? at | 0).join() + !!cost + advice?.state + spots.map((s) => s.id + s.brand) + next.length + settings.voice, () => `<div class="recap ${cost ? 'four' : ''}">${facts.filter((_, i) => i % 2 === 0).map(() => '<div><b class="wide" data-live></b><span data-live></span></div>').join('')}</div>
       <div class="acts three"><button class="main-button danger" data-halt>Arrêter</button><button class="main-button" data-stop>${icon('map-pin-plus', '2.3rem', 2.3)}Ajouter un arrêt</button><button class="main-button" data-whole>${icon('route', '2.3rem', 2.3)}Tout voir</button></div>
+      <div class="acts handy">${demo ? '' : `<button class="main-button" data-ways>${icon('split', '2.2rem', 2.3)}Autres routes</button>`}<button class="main-button" data-voice>${icon(settings.voice ? 'volume-2' : 'volume-x', '2.2rem', 2.3)}${settings.voice ? 'Couper la voix' : 'Remettre la voix'}</button><button class="main-button" data-repeat>${icon('rotate-ccw', '2.2rem', 2.3)}Répéter</button>${demo ? '' : `<button class="main-button" data-tell>${icon('send', '2.2rem', 2.1)}Prévenir</button>`}</div>
       ${advised}${advised ? '<h3>Étapes</h3>' : ''}<div class="group">${list.map(({ step, h }) => {
         if (h) return this.#hazard(h);
         if (step.kind === 'arrive') return row(`<span class="dot c-green">${turnIcon(step, '2.8rem')}</span>`, name, nav.destination.label ? nav.destination.name : nav.destination.detail, after ? small('data-skip', 'x', 'Passer cet arrêt') : '');
@@ -558,6 +741,25 @@ export class Sheets {
     for (const c of body.querySelectorAll('[data-gauge]')) drawGauge(c, null, { speed: 74, limit: 90, style: c.dataset.gauge, night, scale: 1 });
   }
 
+  /** « Prévenir » : ton heure d'arrivée, à envoyer à qui tu veux avec le menu de partage de l'iPad. Sans lui, le message est copié. */
+  async #tell() {
+    const { model } = this, text = model.news;
+    if (!text) {
+      model.say('L’heure d’arrivée n’est pas encore connue');
+      return;
+    }
+    try {
+      if (navigator.share) await navigator.share({ text });
+      else {
+        await navigator.clipboard.writeText(text);
+        model.say('Message copié : colle-le où tu veux');
+      }
+    } catch (e) {
+      // Menu refermé sans rien envoyer : rien à dire.
+      if (e?.name !== 'AbortError') model.say('L’iPad a refusé le partage, réessaie');
+    }
+  }
+
   get help() { return this.#help; }
   /** Vrai une fois les réglages copiés : la suite des gestes s'affiche. */
   get packed() { return this.#packed; }
@@ -596,13 +798,23 @@ export class Sheets {
     } else if (hit('skip')) {
       this.close();
       model.onward(true);
-    } else if (hit('stop')) this.open('destination', { stop: true });
+    } else if (hit('ways')) this.open('ways');
+    else if ((b = hit('way'))) this.#take(+b.dataset.way);
+    else if ((b = hit('near'))) this.#around(b.dataset.near);
+    else if (hit('voice')) {
+      settings.voice = !settings.voice;
+      model.say(settings.voice ? 'La voix te guide à nouveau' : 'Voix coupée : les consignes restent à l’écran');
+    } else if (hit('repeat')) {
+      if (!model.nav.repeat()) model.say('Rien à répéter pour l’instant');
+    } else if (hit('tell')) this.#tell();
+    else if (hit('stop')) this.open('destination', { stop: true });
     else if (hit('whole')) {
       this.close();
       model.emit('overview');
     }
     else if (hit('return')) {
-      if (this.#arg?.pick) this.open('voyage', null, { back: true }); else this.open('destination', null, { back: true });
+      if (this.#name === 'ways') this.open('stages', null, { back: true });
+      else if (this.#arg?.pick) this.open('voyage', null, { back: true }); else this.open('destination', null, { back: true });
     } else if ((b = hit('drop-step'))) {
       this.#step = null;
       model.voyage.dropStep(+b.dataset.dropStep);
@@ -653,14 +865,14 @@ export class Sheets {
       const gone = model.places.find(b.dataset.drop);
       model.places.drop(b.dataset.drop);
       model.say(`${gone?.label ?? 'Adresse'} : supprimée`);
-      this.open('destination', { stop: this.#stop });
+      this.#backHome();
     } else if (hit('keep')) this.#keep();
     else if ((b = hit('mark'))) {
       this.#arg.mark = b.dataset.mark;
       this.#arg.chosen = true;
       this.#fill();
     } else if (hit('go')) {
-      this.#leaveFor(this.#arg);
+      if (this.#arg.park) model.park(this.#arg); else this.#leaveFor(this.#arg);
     }
     else if ((b = hit('room'))) {
       this.#room = b.dataset.room;
@@ -740,8 +952,19 @@ export class Sheets {
       model.toggleMusic(true);
     } else if (hit('disconnect')) model.spotify.disconnect();
     else if (hit('demo')) {
-      this.close();
-      model.emit('startDemo');
+      // La démonstration prendrait la place de ton vrai trajet.
+      if (model.nav.active && !model.demo) model.say('Arrête d’abord ton trajet, puis relance la démonstration');
+      else {
+        this.close();
+        model.emit('startDemo');
+      }
+    } else if (hit('checkup')) {
+      this.checkup.run(model);
+      // Toute la liste tient alors sur un écran, une fois la feuille redessinée.
+      setTimeout(() => {
+        const list = this.root.querySelector('.checks'), body = this.root.querySelector('.body');
+        if (list) body.scrollTop += list.previousElementSibling.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
+      }, 160);
     } else if (hit('reset')) {
       model.trip.reset();
       model.say('Trajet remis à zéro');
@@ -770,6 +993,11 @@ const TRAFFIC = {
 /** Rubriques des réglages. `view` rend le contenu de la rubrique ouverte. */
 /** Modèle et couleur de la voiture, les mêmes sur la carte et dans la vue autoroute. */
 const paints = (u, m) => u.row('car-front', 'c-violet', 'Modèle', '', u.pick('body', Object.entries(BODIES).map(([k, b]) => [k, b.title]))) + u.tall('palette', 'c-amber', 'Couleur de la voiture', '', `<div class="tones">${Object.entries(PAINTS).map(([k, p]) => `<button data-set="paint:${k}" class="${m.settings.paint === k ? 'on' : ''}" style="--tone:rgb(${p.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.45))).join(' ')})" aria-label="${p.title}"></button>`).join('')}</div>`);
+
+/** « Tester l'appli » : une ligne par fonction, avec son état et le geste qui répare. */
+const STATES = { wait: ['loader-circle', 'c-grey'], good: ['check', 'c-green'], soft: ['triangle-alert', 'c-amber'], bad: ['x', 'c-red'], off: ['minus', 'c-grey'] };
+const checks = (u, c) => `${u.row('activity', 'c-green', c.verdict, 'Essayé pour de vrai, depuis cet iPad', c.busy ? '' : '<div class="chips"><button data-checkup>Refaire</button></div>')}
+  <div class="checks">${c.rows.map((r) => `<div><span class="dot ${STATES[r.state][1]}">${icon(STATES[r.state][0], '2.2rem', 2.6).replace('class="', r.state === 'wait' ? 'class="spin ' : 'class="')}</span><p><b>${r.title}</b>${safe(r.text)}</p></div>`).join('')}</div>`;
 
 /** Où en est le lecteur intégré, en quelques mots. */
 const PLAYERS = ({ spotify: s }) => (!s.here ? 'L’appli Spotify doit être ouverte' : s.wantsGrant ? 'Il manque ton accord : ouvre la musique' : { ready: 'Prêt', failed: REASONS[s.player.reason], loading: 'Connexion…', connecting: 'Connexion…', waiting: 'Se connecte au prochain toucher', off: '' }[s.player.state]);
@@ -885,6 +1113,7 @@ const ROOMS = {
         ${u.row('download', 'c-blue', 'Mise à jour', update[0] || `Version ${VERSION}`, update[1])}
         ${m.spotify.link === 'connected' ? u.row('music', 'c-spotify', 'Spotify', safe(m.spotify.user?.name ?? ''), '<div class="chips"><button data-disconnect>Déconnecter</button></div>') : u.go('data-spotify', 'music', 'c-spotify', 'Spotify', 'Relier')}
         ${m.spotify.link === 'connected' ? u.row('tablet', 'c-teal', 'La musique joue dans', PLAYERS(m), u.pick('player', [['opel', 'Opel Dash'], ['spotify', 'Spotify']])) : ''}
+        ${sheets.checkup.rows.length ? checks(u, sheets.checkup) : u.go('data-checkup', 'activity', 'c-green', 'Tester l’appli', 'GPS, carte, trafic, musique…')}
         ${u.go('data-demo', 'circle-play', 'c-red', 'Démonstration', 'Trajet simulé dans Paris')}
         ${u.go('data-reset', 'refresh-cw', 'c-teal', 'Remettre le trajet à zéro', decimal(m.trip.kilometers) + ' km')}
         ${u.go('data-side', 'columns-2', 'c-violet', 'Mettre Waze à côté', '')}
