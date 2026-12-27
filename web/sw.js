@@ -4,9 +4,10 @@ const VERSION = 'essai';
 const FILES = [];
 
 const APP = 'opeldash-' + VERSION;
-const TILES = 'opeldash-tuiles';
+/** Morceaux de carte : js/tiles.js s'en occupe. */
+const TILES = 'opeldash-carte';
+const LETTERS = 'opeldash-lettres';
 const VOICES = 'opeldash-voix';
-const MAX_TILES = 900;
 
 self.addEventListener('install', (e) => {
   if (!FILES.length) {
@@ -24,24 +25,19 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     // La version d'avant reste rangée : un écran déjà ouvert, en route, continue avec ses propres fichiers.
-    const past = (await caches.keys()).filter((n) => n.startsWith('opeldash-') && n !== APP && n !== TILES && n !== VOICES);
+    await caches.delete('opeldash-tuiles');
+    const past = (await caches.keys()).filter((n) => n.startsWith('opeldash-') && ![APP, TILES, LETTERS, VOICES].includes(n));
     for (const name of past.slice(0, -1)) await caches.delete(name);
     await self.clients.claim();
   })());
 });
 
-let count = 0;
-async function tile(request) {
-  const cache = await caches.open(TILES), kept = await cache.match(request);
+/** Lettres de la carte : elles ne changent pas, une fois suffit. */
+async function letters(request) {
+  const cache = await caches.open(LETTERS), kept = await cache.match(request);
   if (kept) return kept;
   const fresh = await fetch(request);
-  if (fresh.ok) {
-    await cache.put(request, fresh.clone());
-    if (++count % 60 === 0) {
-      const keys = await cache.keys();
-      for (const k of keys.slice(0, Math.max(0, keys.length - MAX_TILES))) await cache.delete(k);
-    }
-  }
+  if (fresh.ok) await cache.put(request, fresh.clone());
   return fresh;
 }
 
@@ -61,9 +57,8 @@ async function voice(request) {
 self.addEventListener('fetch', (e) => {
   const { request } = e, url = new URL(request.url);
   if (request.method !== 'GET') return;
-  // Les morceaux de carte déjà vus restent sur l'iPad : tes trajets habituels marchent même sans réseau.
-  if (url.hostname === 'tiles.openfreemap.org' && /\.pbf$/.test(url.pathname)) {
-    e.respondWith(tile(request));
+  if (url.hostname === 'tiles.openfreemap.org' && url.pathname.startsWith('/fonts/')) {
+    e.respondWith(letters(request));
     return;
   }
   if (url.origin !== location.origin || !FILES.length) return;

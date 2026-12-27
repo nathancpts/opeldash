@@ -107,7 +107,7 @@ export class Home {
       stop: () => model.stopGuidance(),
       onward: () => model.onward(),
       waze: () => model.openWaze(),
-      retry: () => model.guide(model.nav.destination),
+      retry: () => model.guide(model.nav.destination, model.after, model.later),
       recenter: () => model.emit('recenter'),
       overview: () => model.emit('overview'),
       steps: () => model.nav.phase === 'guiding' && model.emit('sheet', 'stages'),
@@ -479,6 +479,13 @@ export class Home {
     present(card, nav.active, LEFT);
     if (!nav.active) return;
     const close = `<button class="close" data-do="stop" aria-label="Fermer" style="align-self:center">${icon('x', '2.4rem', 2.8)}</button>`;
+    // Hors de la route et pas encore de nouvel itinéraire : l'ancienne consigne serait fausse.
+    if (nav.phase === 'guiding' && nav.astray) {
+      const cut = nav.astray === 'network';
+      card.classList.remove('now');
+      html(card, 'astray' + cut, () => `<div class="mark">${icon(cut ? 'wifi-off' : 'loader-circle', '5.6rem', 2.2).replace('class="', cut ? 'class="' : 'class="spin ')}</div><div class="words"><b class="far say wide">Hors trajet</b><p class="road">${cut ? 'Pas de réseau : rejoins le tracé bleu' : 'Nouveau calcul en cours…'}</p></div>`);
+      return;
+    }
     if (nav.phase === 'guiding' && nav.progress) {
       const { step, next, distance } = nav.progress;
       html(card, 'guide', () => '<div class="mark"></div><div class="words"><b class="far wide"></b><p class="road"><span></span><b></b></p></div><div class="then" hidden><span>puis</span><div></div></div><div class="lanes"><div></div></div>');
@@ -512,11 +519,11 @@ export class Home {
       arrived: () => `<div class="mark good">${turnIcon({ kind: 'arrive' }, '7rem')}</div><div class="words"><b class="far say wide">Arrivé</b><p class="road"></p></div>${close}${recap ? `<div class="recap ${recap.euros ? 'four' : ''}">${[
         [split(written(recap.meters)), 'parcourus'], [split(duration(recap.seconds)), 'de route'], [`${recap.average}<small>km/h</small>`, 'de moyenne'], ...(recap.euros ? [[split(money(recap.euros)), this.model.garage.electric ? 'de recharge' : 'de carburant']] : []),
       ].map(([value, label]) => `<div><b class="wide">${value}</b><span>${label}</span></div>`).join('')}</div>` : ''}${after ? `<button class="main-button go-blue onward" data-do="onward">${icon('navigation', '2.4rem', 2.4)}<span class="cut">${nav.destination?.refill ? (this.model.garage.electric ? 'Rechargé, vers ' : 'Plein fait, vers ') : 'Reprendre vers '}${safe(this.model.nameOf(after))}</span></button>` : ''}`,
-      failed: () => `<div class="mark bad">${icon('triangle-alert', '6rem', 2.1)}</div><div class="words"><p class="road" style="margin:0;-webkit-line-clamp:4;font-size:1.9rem"></p></div>`
+      failed: () => `<div class="mark ${nav.offline ? '' : 'bad'}">${icon(nav.offline ? 'wifi-off' : 'triangle-alert', nav.offline ? '5.6rem' : '6rem', 2.1)}</div><div class="words"><p class="road" style="margin:0;-webkit-line-clamp:4;font-size:1.9rem"></p></div>`
         + `<div style="display:grid;gap:.8rem"><button class="close" data-do="retry" aria-label="Réessayer">${icon('refresh-cw', '2.3rem', 2.6)}</button>${close}</div>`,
     }[nav.phase];
     if (!view) return;
-    html(card, nav.phase + name + nav.error + !!recap + !!after, view);
+    html(card, nav.phase + name + nav.error + nav.offline + !!recap + !!after, view);
     text(card.querySelector('.road'), nav.phase === 'failed' ? nav.error : name);
   }
 

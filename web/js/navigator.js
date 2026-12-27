@@ -1,8 +1,10 @@
 // Guidage intégré : itinéraire, prochaine manœuvre, voix, recalcul si on quitte la route.
-import { Emitter, spoken, store } from './base.js';
+import { Emitter, link, spoken, store } from './base.js';
 import { distance } from './geo.js';
 import { inMeters, manoeuvre, then } from './phrases.js';
 import { findRoute, sentence } from './route.js';
+
+const PATIENT = 'Pas de réseau. Le trajet démarre tout seul dès qu’il revient.';
 
 const SHORT = {
   left: 'à gauche', 'sharp-left': 'à gauche', 'slight-left': 'à gauche', 'exit-left': 'à gauche',
@@ -18,7 +20,11 @@ export class Navigator extends Emitter {
   route = null;
   /** { step, next, distance, remaining, seconds, along, fraction } */
   progress = null;
+  /** Hors de la route, sans nouvel itinéraire pour l'instant : `network` (pas de réseau) ou `server` (pas de réponse). */
+  astray = null;
 
+  /** Itinéraire demandé sans réseau : il partira tout seul. */
+  offline = false;
   /** { tolls, highways, ferries } */
   avoid = {};
   speaks = true;
@@ -30,6 +36,11 @@ export class Navigator extends Emitter {
   #busy = false;
   #said = new Set();
   #off = 0;
+  #tries = 0;
+  /** Pas de nouveau calcul avant cette heure. */
+  #rest = 0;
+  /** Le premier calcul est resté sans réponse. */
+  #mute = false;
   #fix = null;
   #blocked = [];
 
@@ -38,6 +49,22 @@ export class Navigator extends Emitter {
     this.#voice = voice;
     this.#keep = keep;
     this.#find = find;
+    link.on('change', (up) => (up ? this.#again() : this.#cut()));
+  }
+
+  /** Coupure confirmée : une demande restée sans réponse attendra le retour du réseau. */
+  #cut() {
+    if (this.astray) this.#lose('network');
+    if (this.phase !== 'failed' || !this.#mute) return;
+    this.offline = true;
+    this.#set('failed', PATIENT);
+  }
+
+  /** Le réseau est revenu : ce qui attendait part tout seul. */
+  #again() {
+    this.#rest = 0;
+    if (this.phase === 'failed' && this.offline) this.emit('again');
+    else if (this.astray && !this.#busy && this.#fix) this.#compute(this.#fix, true);
   }
 
   get active() { return this.phase !== 'idle'; }
@@ -75,7 +102,9 @@ export class Navigator extends Emitter {
     this.#voice?.stop();
     this.destination = this.route = this.progress = null;
     this.#said.clear();
-    this.#off = 0;
+    this.#off = this.#tries = this.#rest = 0;
+    this.astray = null;
+    this.offline = this.#mute = false;
     this.#blocked = [];
     if (this.#keep) store.remove('going');
     this.#set('idle');
@@ -117,10 +146,12 @@ export class Navigator extends Emitter {
     const m = line.match(fix, { course: fix.course, near: this.progress?.along ?? null });
     if (!m) return;
     if (m.offset > Math.max(45, fix.accuracy * 1.4) && fix.accuracy < 50) {
-      if (++this.#off >= 3 && !this.#busy) this.#compute(fix, true);
+      if (++this.#off >= 3 && !this.#busy && Date.now() >= this.#rest) this.#compute(fix, true);
       return;
     }
     this.#off = 0;
+    // Revenu tout seul sur la route prévue.
+    if (this.astray) this.#lose(null);
     const left = line.length - m.along;
     if (left < 30 || (left < 120 && distance(fix, this.destination) < 35)) {
       this.progress = null;
@@ -170,7 +201,8 @@ export class Navigator extends Emitter {
   async #compute(fix, again) {
     const turn = ++this.#turn;
     this.#busy = true;
-    if (again) this.#say('Recalcul de l’itinéraire', ['recalc']);
+    // Dit une seule fois : sans réseau, les essais suivants se font en silence.
+    if (again && !this.astray) this.#say('Recalcul de l’itinéraire', ['recalc']);
     let route = null, offline = false;
     try {
       route = await this.#find(fix, this.destination, { course: fix.speed > 2 ? fix.course : null, avoid: this.avoid, blocked: this.#blocked });
@@ -180,12 +212,27 @@ export class Navigator extends Emitter {
     if (turn !== this.#turn) return;
     this.#busy = false;
     this.#off = 0;
-    if (route) this.#install(route, again);
-    else if (!this.route) {
-      this.#set('failed', offline
+    if (route) {
+      this.#lose(null);
+      this.#install(route, again);
+    } else if (this.route) {
+      // Hors de la route : nouvel essai dès que le réseau revient, ou de plus en plus espacé si c'est le serveur.
+      this.#rest = Date.now() + Math.min(60000, 5000 * 2 ** this.#tries++);
+      this.#lose(link.up ? 'server' : 'network');
+    } else {
+      this.#mute = offline;
+      this.offline = offline && !link.up;
+      this.#set('failed', this.offline ? PATIENT : offline
         ? 'Pas de réponse du calcul d’itinéraire. Vérifie la connexion et réessaie.'
         : 'Aucune route trouvée vers cette adresse.');
     }
+  }
+
+  #lose(why) {
+    if (!why) this.#tries = this.#rest = 0;
+    if (why === this.astray) return;
+    this.astray = why;
+    this.emit('change');
   }
 
   #install(route, again) {

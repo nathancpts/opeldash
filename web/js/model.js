@@ -1,7 +1,7 @@
 // Cœur de l'appli : relie le GPS, la carte, le guidage, la musique et les réglages.
 import { Alerts } from './alerts.js';
 import { listen, retune } from './audio.js';
-import { Emitter, clock, decimal, duration, store, wait, written } from './base.js';
+import { Emitter, clock, decimal, duration, link, store, wait, written } from './base.js';
 import { CARDS } from './cards.js';
 import { ChargeService, choose } from './charge.js';
 import { Chime } from './chime.js';
@@ -143,6 +143,9 @@ class Eta extends Emitter {
   #last = {};
   #busy = false;
 
+  /** Le réseau est revenu : les durées restées sans réponse repartent. */
+  again() { for (const id in this.#last) if (!this.times[id]) delete this.#last[id]; }
+
   async update(from, places, avoid) {
     if (this.#busy) return;
     for (const to of places.all.slice(0, 6)) {
@@ -264,6 +267,12 @@ export class Model extends Emitter {
     this.nav.on('change', () => {
       if (!this.nav.route) this.#newRoute(null);
       if (this.nav.phase === 'arrived') this.#arrived();
+    });
+    // Le réseau revient : tout ce qui attendait une réponse repart, sans rien avoir à toucher.
+    this.nav.on('again', () => this.guide(this.nav.destination, this.after, this.later));
+    link.on('change', (up) => {
+      if (up) for (const s of [this.limits, this.weather, this.fuel, this.traffic, this.eta]) s.again();
+      touch();
     });
     this.traffic.on('change', () => {
       this.#place();
@@ -429,6 +438,7 @@ export class Model extends Emitter {
       if (!this.demo) this.traffic.update(this.here, { line: this.nav.route?.line, along: this.nav.progress?.along ?? 0, moving: this.gps.moving });
     }
     this.#warn();
+    this.#cut();
     if (this.cards && this.time > this.#cardsUntil) this.toggleCards(false);
     this.spotify.tick(this.music);
     this.#cruising();
@@ -437,6 +447,14 @@ export class Model extends Emitter {
     if (this.advice) this.#remind();
     this.#departure();
     this.touch();
+  }
+
+  #silence = 0;
+  /** Coupure qui dure, en plein trajet : on le dit une fois, pas à chaque trou de réseau. */
+  #cut() {
+    if (link.up || this.demo || this.nav.phase !== 'guiding' || this.nav.astray || this.time - link.since < 8000 || this.time - this.#silence < 900000) return;
+    this.#silence = this.time;
+    this.say('Pas de réseau : le guidage continue');
   }
 
   #called = 0;
@@ -469,7 +487,8 @@ export class Model extends Emitter {
 
   #cruising() {
     const p = this.nav.phase === 'guiding' ? this.nav.progress : null;
-    const on = this.#straight.update({ now: this.time, kmh: this.gps.lost ? this.car.speed * 3.6 : this.gps.kmh, limit: this.limits.limit, distance: p?.distance ?? null });
+    // Hors de la route : la vue autoroute se ferme, pour laisser voir le tracé à rejoindre.
+    const on = this.#straight.update({ now: this.time, kmh: this.gps.lost ? this.car.speed * 3.6 : this.gps.kmh, limit: this.limits.limit, distance: this.nav.astray ? 0 : p?.distance ?? null });
     if (this.trial && this.time > this.trial) this.trial = 0;
     this.cruise = (on && this.settings.cruise) || this.trial > 0;
   }

@@ -985,3 +985,124 @@ test('clavier : aucune touche n’hérite d’un style qui la rend muette', asyn
     }
   }
 });
+
+// ---------------------------------------------------------------- Sans réseau
+
+const pause = (ms = 5) => new Promise((r) => setTimeout(r, ms));
+
+test('réseau : une coupure est confirmée avant d’être annoncée, et ce qui attendait repart au retour', async () => {
+  const { Link } = await import('../web/js/base.js');
+  let there = true;
+  const l = new Link(async () => { if (!there) throw new Error('rien'); }), told = [];
+  l.on('change', (up) => told.push(up));
+  l.missed();
+  await pause();
+  assert.deepEqual(told, [], 'un seul serveur en panne n’est pas une coupure');
+  there = false;
+  l.missed();
+  await pause();
+  assert.deepEqual([l.up, told], [false, [false]]);
+  let back = false;
+  l.back().then(() => { back = true; });
+  await pause();
+  assert.equal(back, false);
+  l.heard();
+  await pause();
+  assert.deepEqual([l.up, back, told], [true, true, [false, true]]);
+});
+
+test('carte d’avance : le tracé entier est couvert, le plus proche d’abord, sans excès', async () => {
+  const { corridor, vicinity } = await import('../web/js/tiles.js');
+  const line = new RouteLine(Array.from({ length: 61 }, (_, i) => offset(PARIS, i * 1000, 118))), keys = corridor(line, 0, 60000), set = new Set(keys);
+  const name = (p, z) => { const s = Math.sin((p.lat * Math.PI) / 180), n = 2 ** z; return `${z}/${Math.floor(((p.lon + 180) / 360) * n)}/${Math.floor((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n)}`; };
+  for (let d = 0; d <= 60000; d += 250) {
+    for (const side of [-900, 0, 900]) assert.ok(set.has(name(offset(line.position(d), side, 28), 14)), `${d} m, ${side} m de côté`);
+    for (const z of [13, 12, 11, 10, 9]) assert.ok(set.has(name(line.position(d), z)));
+  }
+  assert.equal(set.size, keys.length);
+  assert.ok(keys.indexOf(name(PARIS, 14)) < 12 && keys.indexOf(name(line.position(59000), 14)) > keys.length * 0.8, 'dans l’ordre du trajet');
+  assert.ok(keys.length < 330, `${keys.length} morceaux pour 60 km`);
+  assert.ok(vicinity(PARIS).includes(name(offset(PARIS, 3000, 45), 14)) && vicinity(PARIS).length < 80);
+});
+
+test('carte gardée : elle sert sans réseau, un trou se redemande au retour, et rien ne tourne en boucle', async () => {
+  const { link } = await import('../web/js/base.js'), { Tiles } = await import('../web/js/tiles.js');
+  const box = new Map(), shelf = { match: async (k) => box.get(k)?.clone(), put: async (k, r) => { box.set(k, r); }, keys: async () => [...box.keys()], delete: async (k) => box.delete(k) };
+  let net = true, asked = 0;
+  const old = globalThis.fetch, probe = link.ask;
+  link.ask = async () => { if (!net) throw new Error('rien'); };
+  globalThis.fetch = async (url) => {
+    asked++;
+    if (!net) throw new TypeError('Load failed');
+    return /planet$/.test(url) ? new Response(JSON.stringify({ tiles: ['https://carte.test/semaine/{z}/{x}/{y}.pbf'] })) : new Response(new Uint8Array([1, 2, 3]));
+  };
+  try {
+    const t = new Tiles(shelf), take = (k) => t.serve({ url: 'carte://' + k }, new AbortController()).then((r) => r.data.byteLength);
+    assert.equal(await take('14/8300/5636'), 3);
+    await pause();
+    net = false;
+    asked = 0;
+    assert.equal(await take('14/8300/5636'), 3, 'déjà sur l’iPad');
+    assert.equal(asked, 0);
+    let again = null;
+    t.onBack = (list) => { again = list; };
+    await assert.rejects(take('14/8301/5636'));
+    await pause();
+    assert.equal(link.up, false);
+    net = true;
+    link.heard();
+    await pause();
+    assert.deepEqual(again, [{ z: 14, x: 8301, y: 5636 }]);
+    // Trajet pris d'avance, puis le même trajet recalculé : tout est déjà là, la boucle s'arrête.
+    const line = () => new RouteLine([PARIS, offset(PARIS, 9000, 90)]);
+    t.ahead(PARIS, line(), 0);
+    for (let i = 0; i < 100 && (t.left || box.size < 20); i++) await pause();
+    const count = box.size;
+    t.ahead(PARIS, line(), 0);
+    t.ahead(PARIS, null);
+    for (let i = 0; i < 100 && t.left; i++) await pause();
+    assert.equal(t.left, 0);
+    assert.ok(count > 20 && box.size >= count);
+  } finally {
+    globalThis.fetch = old;
+    link.ask = probe;
+    link.heard();
+  }
+});
+
+test('guidage sans réseau : « recalcul » dit une seule fois, puis nouveau trajet au retour', async () => {
+  const { link } = await import('../web/js/base.js'), probe = link.ask, route = demoRoute(), said = [];
+  let net = true, asked = 0;
+  link.ask = async () => { if (!net) throw new Error('rien'); };
+  const nav = new Navigator({ say: (t) => said.push(t), stop() {} }, { keep: false, find: async () => { asked++; if (!net) { link.missed(); throw new TypeError('Load failed'); } return route; } });
+  try {
+    nav.start({ name: 'X', lat: 48.8583, lon: 2.2945 }, fix(route.line.position(0)));
+    await pause();
+    net = false;
+    const away = offset(route.line.position(600), 150, 300), stray = async (n) => { for (let i = 0; i < n; i++) { nav.update(fix({ ...away, speed: 10, course: 210, time: Date.now() + i * 1000 })); await pause(1); } await pause(); };
+    await stray(30);
+    assert.equal(nav.astray, 'network');
+    assert.equal(nav.phase, 'guiding');
+    assert.equal(said.filter((t) => /Recalcul/.test(t)).length, 1);
+    assert.equal(asked, 2, 'pas de demande en rafale');
+    net = true;
+    link.heard();
+    await pause();
+    assert.deepEqual([nav.astray, asked], [null, 3]);
+    // Trajet demandé sans réseau : il attend, puis demande à partir.
+    net = false;
+    let go = 0;
+    nav.on('again', () => go++);
+    nav.start({ name: 'Y', lat: 48.85, lon: 2.3 }, fix(PARIS));
+    await pause(20);
+    assert.deepEqual([nav.phase, nav.offline], ['failed', true]);
+    assert.match(nav.error, /démarre tout seul/);
+    net = true;
+    link.heard();
+    assert.equal(go, 1);
+  } finally {
+    link.ask = probe;
+    link.heard();
+    nav.stop();
+  }
+});

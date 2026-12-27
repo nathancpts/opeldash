@@ -5,6 +5,7 @@ import { startDemo } from './demo.js';
 import { Home } from './home.js';
 import { Keyboard } from './keyboard.js';
 import { ReliefMap } from './map-relief.js';
+import { LETTERS } from './map-style.js';
 import { Model } from './model.js';
 import { Puck } from './puck.js';
 import { ScreenGuard } from './screen.js';
@@ -105,11 +106,21 @@ model.on('refresh', () => {
     map.anchor = home.desk || home.low ? 0.3 : model.cards && !tall ? 0.42 : model.settings.north || tall ? 0.5 : 0.6;
     map.step = model.nav.progress?.step ?? null;
     // Le clignotant s'allume avant de tourner, comme sur la vraie voiture.
-    const p = model.nav.phase === 'guiding' ? model.nav.progress : null, near = p && p.distance < Math.max(55, model.gps.kmh * 1.4), way = p?.step.kind ?? '';
+    const p = model.nav.phase === 'guiding' && !model.nav.astray ? model.nav.progress : null, near = p && p.distance < Math.max(55, model.gps.kmh * 1.4), way = p?.step.kind ?? '';
     map.signal = !near || way === 'arrive' ? 0 : way.endsWith('left') || way === 'uturn' ? -1 : way.endsWith('right') || way === 'roundabout' ? 1 : 0;
   });
 });
 model.on('light', light);
+// Carte prise d'avance : celle du trajet en cours, sinon les environs. Sans réseau, elle est déjà sur l'iPad.
+setInterval(() => {
+  const { gps, nav, demo } = model, on = nav.phase === 'guiding' && !!nav.route;
+  if (gps.fix && !demo && !document.hidden) map.tiles.ahead(gps.fix, on ? nav.route.line : null, on ? nav.progress?.along ?? 0 : 0);
+}, 4000);
+setTimeout(() => {
+  navigator.storage?.persist?.().catch(() => {});
+  if (navigator.serviceWorker?.controller) for (const url of LETTERS) fetch(url, { priority: 'low' }).catch(() => {});
+}, 12000);
+
 model.on('recenter', () => map.follow());
 model.on('route', (r) => { map.route = r; });
 model.on('preview', () => map.preview());

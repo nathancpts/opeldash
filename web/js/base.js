@@ -67,14 +67,87 @@ export class HttpError extends Error {
   }
 }
 
+/**
+ * Le réseau passe-t-il vraiment ? L'iPad se croit souvent connecté là où rien ne passe : on juge sur les réponses reçues.
+ * Évènement `change` : coupure confirmée (`up` devient faux), ou retour.
+ */
+export class Link extends Emitter {
+  up = true;
+  /** Début de la coupure en cours. */
+  since = 0;
+  #waiting = new Set();
+  #turn = 0;
+  /** Vérification en cours. */
+  #trial = null;
+  #timer = 0;
+
+  /** `ask()` : toute petite demande à notre propre site. Elle n'échoue que s'il n'y a pas de réseau. */
+  constructor(ask = () => fetch('manifest.webmanifest', { method: 'HEAD', cache: 'no-store' })) {
+    super();
+    this.ask = ask;
+    for (const n of ['online', 'offline']) globalThis.addEventListener?.(n, () => this.#test());
+  }
+
+  /** Un serveur a répondu, même par une erreur : le réseau est là. */
+  heard() {
+    this.#turn++;
+    if (!this.up) this.#set(true);
+  }
+
+  /** Une demande n'est pas passée : coupure, ou seulement ce serveur-là ? */
+  missed() { if (this.up) this.#test(); }
+
+  /** Rend la main dès que le réseau repasse. S'il est là, c'est un serveur qui fatigue : on lui laisse `pause` millisecondes. */
+  async back(pause = 3000) {
+    await this.#trial;
+    await (this.up ? wait(pause) : new Promise((ok) => this.#waiting.add(ok)));
+  }
+
+  #test() {
+    this.#trial ??= this.#check().finally(() => { this.#trial = null; });
+  }
+
+  async #check() {
+    clearTimeout(this.#timer);
+    const turn = this.#turn, ok = await new Promise((done) => {
+      const late = setTimeout(() => done(false), 5000);
+      late.unref?.();
+      Promise.resolve().then(this.ask).then(() => done(true), () => done(false)).finally(() => clearTimeout(late));
+    });
+    // Une réponse est arrivée d'ailleurs pendant l'essai : elle a raison.
+    if (turn === this.#turn && ok !== this.up) this.#set(ok);
+    if (this.up) return;
+    this.#timer = setTimeout(() => this.#test(), Date.now() - this.since < 120000 ? 3000 : 6000);
+    this.#timer.unref?.();
+  }
+
+  #set(up) {
+    this.up = up;
+    if (!up) this.since = Date.now();
+    this.emit('change', up);
+    if (!up) return;
+    for (const ok of [...this.#waiting]) ok();
+    this.#waiting.clear();
+  }
+}
+
+export const link = new Link();
+
 /** Requête avec délai maximal. Rejette aussi les réponses en erreur. */
 export async function request(url, { timeout = 12000, ...options } = {}) {
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), timeout);
   try {
-    const r = await fetch(url, { ...options, signal: stop.signal });
+    let r, text;
+    try {
+      r = await fetch(url, { ...options, signal: stop.signal });
+      text = r.ok ? await r.text() : '';
+    } catch (e) {
+      link.missed();
+      throw e;
+    }
+    link.heard();
     if (!r.ok) throw new HttpError(r.status, Number(r.headers.get('Retry-After')) || null);
-    const text = await r.text();
     return text ? JSON.parse(text) : null;
   } finally {
     clearTimeout(timer);

@@ -44,7 +44,7 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 - L'écran ne se met jamais en veille tant que l'appli est ouverte (Réglages › Affichage pour changer).
 - Verre liquide : les blocs déforment la carte comme de vraies lentilles (dessinés par la carte graphique, `web/js/liquid.js`).
 - Fenêtre étroite à côté de Waze : la carte disparaît, le reste se range en colonne.
-- S'ouvre sans réseau, et garde les morceaux de carte déjà vus.
+- Tunnel ou zone sans réseau : le guidage, la voix et la vitesse continuent. La carte des 60 prochains kilomètres du trajet est prise d'avance et gardée 45 jours sur l'iPad (`web/js/tiles.js`). Hors de la route, le nouvel itinéraire se calcule dès que le réseau revient ; un trajet demandé sans réseau démarre tout seul à ce moment-là. L'appli s'ouvre aussi sans réseau.
 
 ### Relier Spotify (une seule fois)
 1. https://developer.spotify.com/dashboard › Create app.

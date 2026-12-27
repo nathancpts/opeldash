@@ -269,6 +269,9 @@ export class TrafficService extends Emitter {
     this.#set('off');
   }
 
+  /** Le réseau est revenu : on redemande sans attendre, si la dernière réponse date. */
+  again() { if (Date.now() - this.updated > 60000) this.#next = 0; }
+
   /** Appelé chaque seconde. `rush` : nouveau trajet, on veut savoir tout de suite. */
   async update(here, { line = null, along = 0, moving = false, rush = false } = {}) {
     const now = Date.now();

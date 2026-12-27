@@ -5,6 +5,7 @@ import { bearing, clamp, delta, lerp, normalize, settle } from './geo.js';
 import { Liquid } from './liquid.js';
 import { ROAD_LAYERS, ROUTE_TONES, flowLayers, mapImages, mapStyle, roadColors } from './map-style.js';
 import { calm } from './spring.js';
+import { Tiles } from './tiles.js';
 
 const PITCH = 62;
 /** Secondes avant de revenir sur la voiture, en roulant, après un geste. */
@@ -92,6 +93,7 @@ export class ReliefMap {
   /** Choix des réglages : { north, zoom, relief, spots, tone, marker, span, paint, body }. */
   #taste = { north: false, zoom: 'normal', relief: true, spots: 'all', tone: 'blue', marker: 'car', span: 'normal', paint: 'white', body: 'compact' };
   liquid = new Liquid();
+  tiles = new Tiles();
   /** La voiture en volume. La flèche prend sa place si on la préfère, ou tant que le modèle n'est pas là. */
   model = new Car3D();
 
@@ -115,7 +117,8 @@ export class ReliefMap {
   }
 
   async #create() {
-    const { Map: MapGL } = await import('../vendor/maplibre-gl.mjs');
+    const { Map: MapGL, addProtocol } = await import('../vendor/maplibre-gl.mjs');
+    addProtocol('carte', this.tiles.serve);
     const here = this.car.here ?? { lat: 48.8566, lon: 2.3522 };
     this.#settle();
     const map = new MapGL({
@@ -140,6 +143,11 @@ export class ReliefMap {
     map.touchPitch.disable();
     map.doubleClickZoom.disable();
     map.on('styleimagemissing', () => {});
+    // Un morceau de carte manque : tiles.js le redemande dès que le réseau repasse, rien d'autre à faire.
+    map.on('error', (e) => e.tile || e.sourceId || console.error(e.error));
+    this.tiles.onBack = (list) => {
+      if (this.#ready) map.refreshTiles('osm', list);
+    };
     map.on('style.load', () => {
       mapImages(map, this.#night);
       this.#ready = true;
@@ -166,6 +174,8 @@ export class ReliefMap {
     };
     map.once('idle', drawn);
     map.once('load', drawn);
+    // Sans réseau ni morceau gardé, la carte s'ouvre quand même : la voiture et le tracé restent visibles.
+    setTimeout(drawn, 6000);
     // En roulant, il reste toujours un morceau à charger : la carte se montre dès les premiers.
     let pieces = 0;
     map.on('sourcedata', (e) => {

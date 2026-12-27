@@ -49,6 +49,9 @@ export class LimitService extends Emitter {
     this.emit('change');
   }
 
+  /** Redemande sans attendre : le réseau vient de revenir. */
+  again() { this.#asked = null; }
+
   async update(fix, moving) {
     if (this.#busy) return;
     const now = Date.now(), a = this.#asked;
@@ -121,6 +124,10 @@ export class WeatherService extends Emitter {
   now = null;
   #last = null;
   #busy = false;
+  #missed = false;
+
+  /** Le réseau est revenu : la demande restée sans réponse repart. */
+  again() { if (this.#missed) this.#last = null; }
 
   async update(c) {
     if (this.#busy) return;
@@ -145,7 +152,10 @@ export class WeatherService extends Emitter {
         this.now = w;
         this.emit('change');
       }
-    } catch { /* on garde la dernière météo */ }
+      this.#missed = false;
+    } catch {
+      this.#missed = true; // on garde la dernière météo
+    }
     this.#busy = false;
   }
 }
@@ -205,6 +215,9 @@ export class FuelService extends Emitter {
   #turn = 0;
 
   get cheapest() { return [...this.stations].sort(byPrice)[0] ?? null; }
+
+  /** Le réseau est revenu : la demande restée sans réponse repart. */
+  again() { if (this.failed) this.#last = null; }
 
   /** Enseigne de chaque station, quand la liste est à l'écran. */
   async named() {

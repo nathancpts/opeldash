@@ -34,6 +34,8 @@ const NIGHT = {
 };
 
 const TILES = 'https://tiles.openfreemap.org/';
+/** Lettres des noms de rues et de villes : à ranger d'avance, sinon une carte sans réseau n'aurait pas de noms. */
+export const LETTERS = ['Regular', 'Bold', 'Italic'].flatMap((w) => ['0-255', '256-511', '8192-8447'].map((r) => `${TILES}fonts/${encodeURIComponent('Noto Sans ' + w)}/${r}.pbf`));
 const NAME = ['coalesce', ['get', 'name:fr'], ['get', 'name']];
 /** Largeur réelle : elle double à chaque niveau de zoom, comme si la route était peinte au sol. */
 const wide = (at15, floor = 0.6) => ['interpolate', ['exponential', 1.75], ['zoom'], 11, floor, 15, at15, 19, at15 * 9.4];
@@ -81,7 +83,8 @@ export function mapStyle(night, tone = 'blue') {
     version: 8,
     glyphs: TILES + 'fonts/{fontstack}/{range}.pbf',
     sources: {
-      osm: { type: 'vector', url: TILES + 'planet' },
+      // Les morceaux passent par tiles.js : gardés sur l'iPad, pris d'avance le long du trajet.
+      osm: { type: 'vector', tiles: ['carte://{z}/{x}/{y}'], minzoom: 0, maxzoom: 14 },
       far: { type: 'geojson', data: EMPTY },
       near: { type: 'geojson', data: EMPTY },
       turn: { type: 'geojson', data: EMPTY },

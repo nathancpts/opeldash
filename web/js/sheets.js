@@ -1,6 +1,6 @@
 // Feuilles par-dessus la carte : destination, essence, réglages.
 import { KINDS, detailOf, titleOf } from './alerts.js';
-import { clock, decimal, duration, written } from './base.js';
+import { clock, decimal, duration, link, written } from './base.js';
 import { SPANS } from './car3d.js';
 import { CARDS } from './cards.js';
 import { GAUGES, drawGauge, rgba } from './draw.js';
@@ -73,6 +73,11 @@ export class Sheets {
     model.places.on('change', renew('destination', 'settings'));
     model.settings.on('change', () => this.#name && this.#fill());
     model.on('hazards', renew('hazards'));
+    // Recherche restée sans réponse : elle repart toute seule quand le réseau revient.
+    link.on('change', (up) => {
+      const field = up && this.#search?.state === 'failed' && this.root.querySelector('.field input[type=search]');
+      if (field) field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     model.nav.on('progress', renew('stages', 'hazards')).on('change', () => this.#name === 'stages' && model.nav.phase !== 'guiding' && this.close());
     model.on('traffic', renew('settings'));
     model.spotify.on('link', renew('settings'));
