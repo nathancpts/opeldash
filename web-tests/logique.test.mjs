@@ -1,13 +1,15 @@
 // Tests de la logique de l'appli web : `node --test web-tests/`
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RouteLine, bearing, compass, decodePolyline6, delta, distance, offset } from '../web/js/geo.js';
+import { RouteLine, bearing, compass, decodePolyline6, delta, distance, offset, slim } from '../web/js/geo.js';
 import { HORIZON, PARIS, isNight, sunAltitude, sunDay } from '../web/js/sun.js';
-import { clock, decimal, duration, price, spoken, store, written, Queue } from '../web/js/base.js';
+import { clock, decimal, duration, link, price, spoken, store, written, Queue } from '../web/js/base.js';
 import { LocationService } from '../web/js/location.js';
 import { SpeedFilter } from '../web/js/speed.js';
 import { Alerts, KINDS, detailOf, skyAlert, titleOf } from '../web/js/alerts.js';
-import { RouteGrid, TrafficService, aheadOnRoad, areaFor, areasAlong, delayAhead, dueAt, placeOnRoute, readIncidents, roadRef } from '../web/js/traffic.js';
+import { RouteGrid, TrafficService, aheadOnRoad, areaFor, areasAlong, delayAhead, dueAt, placeOnRoute, readComparison, readIncidents, roadRef } from '../web/js/traffic.js';
+import { Scout, forks, same, vias, worth } from '../web/js/better.js';
+import { deskHours, noteCap, caps, payment } from '../web/js/purse.js';
 import { FAMOUS, SPOTS } from '../web/js/map-spots.js';
 import { outline } from '../web/js/icons.js';
 import { CarMotion } from '../web/js/motion.js';
@@ -15,7 +17,7 @@ import { TripMeter } from '../web/js/trip.js';
 import { rollFrom } from '../web/js/tilt.js';
 import { byPrice, pickRoad, readStations, readWeather, skyIcon, tidy } from '../web/js/services.js';
 import { mergeResults, nearestFirst, readBan, readPhoton, wazeApp, wazeWeb } from '../web/js/places.js';
-import { article, readLanes, readRoute, roadName, sentence, signs } from '../web/js/route.js';
+import { article, readLanes, readRoute, roadName, secondsAt, sentence, signs } from '../web/js/route.js';
 import { Navigator } from '../web/js/navigator.js';
 import { inMeters, manoeuvre, warning } from '../web/js/phrases.js';
 import { bestVoice, openPack } from '../web/js/voice.js';
@@ -1225,4 +1227,227 @@ test('guidage : prendre une autre route, et répéter la consigne', async () => 
   said.length = 0;
   assert.equal(nav.repeat(), true);
   assert.match(said[0], /^Dans \d+ mètres, au rond-point/, 'répétée même quand la voix est coupée');
+});
+
+// ---------------------------------------------------------------- Une route plus rapide, proposée en roulant
+
+/** Tracé qui passe par ces points, un tous les 40 mètres. */
+const drawn = (...corners) => new RouteLine(corners.flatMap((c, i) => {
+  if (!i) return [c];
+  const a = corners[i - 1], n = Math.max(1, Math.round(distance(a, c) / 40));
+  return Array.from({ length: n }, (_, k) => ({ lat: a.lat + ((c.lat - a.lat) * (k + 1)) / n, lon: a.lon + ((c.lon - a.lon) * (k + 1)) / n }));
+}));
+const A = { lat: 48.8, lon: 2.2 }, B = { lat: 48.8, lon: 2.3 }, C = { lat: 48.8, lon: 2.5 }, D = { lat: 48.86, lon: 2.36 }, E = { lat: 48.86, lon: 2.44 };
+
+test('tracé allégé : bien moins de points, jamais à plus de quelques mètres, ni deux points trop loin l’un de l’autre', () => {
+  const line = drawn(A, B, D, E, C), few = slim(line.points), light = new RouteLine(few);
+  assert.ok(few.length < line.points.length / 4, `${few.length} sur ${line.points.length}`);
+  assert.ok(Math.abs(light.length - line.length) < 30);
+  for (let i = 0; i <= 60; i++) assert.ok(light.match(line.position((line.length * i) / 60)).offset < 6);
+  for (let i = 1; i < few.length; i++) assert.ok(distance(few[i - 1], few[i]) < 900);
+  assert.ok(slim(Array.from({ length: 60000 }, (_, i) => ({ lat: 45 + i * 0.0001, lon: 2 + Math.sin(i / 9) * 0.0004 })), { most: 2400 }).length <= 2400);
+});
+
+test('durée restante : la ville compte plus lentement que l’autoroute', () => {
+  const line = drawn(A, C), route = { line, time: 1500, table: [[0, 0], [2000, 600], [line.length, 1500]] };
+  assert.equal(Math.round(secondsAt(route, 0)), 0);
+  assert.equal(Math.round(secondsAt(route, 1000)), 300);
+  assert.equal(Math.round(secondsAt(route, 2000)), 600);
+  assert.equal(Math.round(secondsAt(route, line.length + 50)), 1500);
+  assert.equal(Math.round(secondsAt({ line, time: 1500 }, line.length / 2)), 750);
+});
+
+test('TomTom : ta route d’abord, puis celles qui font mieux, dans les deux écritures du tracé', () => {
+  const r = readComparison({ routes: [
+    { summary: { travelTimeInSeconds: 1800, trafficDelayInSeconds: 420 } },
+    { summary: { travelTimeInSeconds: 1500 }, legs: [{ points: [{ latitude: 48.8, longitude: 2.3 }, { latitude: 48.9, longitude: 2.4 }] }] },
+    { summary: { travelTimeInSeconds: 1300 }, legs: [{ encodedPolyline: '_p~iF~ps|U_ulLnnqC_mqNvxq`@', encodedPolylinePrecision: 5 }] },
+  ] });
+  assert.deepEqual([r.mine.seconds, r.mine.delay, r.better.map((b) => b.seconds)], [1800, 420, [1300, 1500]]);
+  assert.ok(Math.abs(r.better[0].points[0].lat - 38.5) < 1e-6 && Math.abs(r.better[0].points[2].lon + 126.453) < 1e-6);
+  assert.equal(readComparison({ routes: [] }), null);
+  assert.equal(readComparison({ routes: [{ summary: {} }] }), null);
+});
+
+test('meilleure route : où elle s’écarte, par où l’obliger à passer, et la reconnaître', () => {
+  const mine = drawn(A, C), other = drawn(A, B, D, E, C), parts = forks(other, new RouteGrid(mine)), along = distance(A, B);
+  assert.equal(parts.length, 1);
+  assert.ok(Math.abs(parts[0].from - along) < 160, `${parts[0].from} ${along}`);
+  const through = vias(other, parts);
+  assert.ok(through.length >= 1 && through.every((p) => p.lat > 48.81 && Number.isFinite(p.bearing)));
+  assert.equal(vias(other, parts, 2).length, through.length * 2);
+  assert.deepEqual(forks(drawn(A, C), new RouteGrid(mine)), []);
+  assert.ok(same(drawn(A, B, D, E, C), other));
+  assert.ok(!same(mine, other));
+  assert.equal(worth(600), 120);
+  assert.equal(worth(6000), 300);
+  assert.equal(worth(36000), 480);
+});
+
+/** Un modèle réduit : le guidage suit `mine`, TomTom répond `better`, et le calcul pas à pas rend `built`. */
+function scouting({ better = [], built = null, settings = {}, mineSeconds = 1800, paying = 0 } = {}) {
+  link.heard();
+  globalThis.document ??= {};
+  globalThis.document.body ??= { classList: { contains: () => false } };
+  const heard = new Map(), on = (name, fn) => heard.set(name, [...(heard.get(name) ?? []), fn]), out = [], line = drawn(A, C);
+  const route = { line, time: 1500, tolls: paying > 0, paying, shape: 'a', via: ['A1'] };
+  const alerts = new Alerts({ say: (text, o) => out.push(['voix', text, o.parts]) });
+  const model = {
+    alerts, settings: { faster: 'ask', tips: true, ...settings }, avoid: {}, demo: false, car: { speed: 14 }, gps: { fix: { ...A, course: 90 }, kmh: 50 },
+    nav: { phase: 'guiding', destination: C, route, astray: null, progress: { along: 0, remaining: line.length }, choose(r) { this.route = r; out.push(['prise', r]); } },
+    traffic: { live: true, asked: [], async compare(points, o) { this.asked.push([points, o]); return { mine: { seconds: o.better === undefined ? 1850 : mineSeconds, delay: 300 }, better: o.better ? better : [] }; } },
+    fare: ({ paying: p }) => ({ euros: 1, tolls: p / 10000 }), clocked: (r, along, t) => out.push(['heure', r, t.seconds]), say: (t) => out.push(['dit', t]), on, emit: (name, v) => out.push([name, v]),
+  };
+  const scout = new Scout(model, { find: async (...a) => { out.push(['calcul', a[2]]); return built; } });
+  return { model, scout, out, alerts, route };
+}
+const settle = async (n = 12) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+
+test('en roulant : la route plus rapide se propose, avec le temps gagné, et « Prendre » la suit', async () => {
+  const other = drawn(A, B, D, E, C), built = { line: other, time: 1400, tolls: false, paying: 0, shape: 'b', via: ['A86', 'N12'] };
+  const { model, scout, out, alerts, route } = scouting({ better: [{ seconds: 1300, delay: 0, points: other.points }], built });
+  scout.installed(route);
+  scout.tick(Date.now() + 1000);
+  assert.equal(model.traffic.asked.length, 0, 'pas avant quelques secondes');
+  scout.tick(Date.now() + 8000);
+  await settle();
+  scout.tick(Date.now());
+  assert.equal(alerts.current.kind, 'faster');
+  assert.equal(alerts.current.title, '8 min de moins');
+  assert.equal(alerts.current.detail, 'par l’A86');
+  assert.deepEqual(out.find(([k]) => k === 'voix').slice(1), ['Une route plus rapide est possible. Vous gagnez 8 minutes.', ['faster', 'gain:8']]);
+  assert.ok(out.find(([k]) => k === 'calcul')[1].through.length >= 1);
+  assert.equal(out.filter(([k]) => k === 'ways').at(-1)[1].length, 1, 'dessinée sur la carte');
+  alerts.accept();
+  assert.equal(model.nav.route, built);
+  assert.equal(alerts.current, null);
+  assert.deepEqual(out.filter(([k]) => k === 'ways').at(-1)[1], []);
+  assert.ok(out.some(([k, t]) => k === 'dit' && t === 'Nouvel itinéraire : 8 min de moins'));
+});
+
+test('en roulant : refusée, elle ne revient pas ; trop peu de gain, ou introuvable pas à pas, rien ne s’affiche', async () => {
+  const other = drawn(A, B, D, E, C), built = { line: other, time: 1400, tolls: false, paying: 0, shape: 'b', via: [] }, better = [{ seconds: 1300, delay: 0, points: other.points }];
+  const run = async (o) => {
+    const s = scouting(o);
+    s.scout.installed(s.route);
+    s.scout.tick(Date.now() + 8000);
+    await settle();
+    s.scout.tick(Date.now());
+    return s;
+  };
+  const s = await run({ better, built });
+  s.alerts.decline();
+  assert.equal(s.alerts.current, null);
+  s.scout.tick(Date.now() + 260000);
+  await settle();
+  s.scout.tick(Date.now());
+  assert.equal(s.model.traffic.asked.length, 2);
+  assert.equal(s.alerts.current, null, 'déjà refusée');
+  better[0] = { ...better[0], seconds: 900 };
+  s.scout.tick(Date.now() + 520000);
+  await settle();
+  s.scout.tick(Date.now());
+  assert.equal(s.alerts.current?.title, '15 min de moins', 'elle fait gagner bien plus');
+  assert.equal((await run({ better: [{ ...better[0], seconds: 1700 }], built })).alerts.current, null, 'à peine mieux');
+  assert.equal((await run({ better: [{ ...better[0], seconds: 1300 }], built: { ...built, line: drawn(A, C) } })).alerts.current, null, 'le pas à pas ne passe pas par là');
+  assert.equal((await run({ better: [{ ...better[0], seconds: 1300 }], built: null })).alerts.current, null);
+  const off = await run({ better, built, settings: { faster: 'off' } });
+  assert.equal(off.alerts.current, null);
+  assert.ok(off.out.some(([k]) => k === 'heure'), 'l’heure d’arrivée suit quand même le trafic');
+});
+
+test('en roulant : en mode « Auto », elle est prise toute seule et un toucher revient à l’ancienne', async () => {
+  const other = drawn(A, B, D, E, C), built = { line: other, time: 1400, tolls: false, paying: 0, shape: 'b', via: ['A86'] };
+  const s = scouting({ better: [{ seconds: 1300, delay: 0, points: other.points }], built, settings: { faster: 'auto' } });
+  s.scout.installed(s.route);
+  s.scout.tick(Date.now() + 8000);
+  await settle();
+  assert.equal(s.model.nav.route, built);
+  assert.deepEqual([s.alerts.current.title, s.alerts.current.detail], ['8 min de moins', 'Route changée, par l’A86']);
+  s.alerts.accept();
+  assert.equal(s.model.nav.route, s.route);
+});
+
+test('au départ : sans péage pour presque le même temps, une seule fois, et pas si elle a déjà été choisie', async () => {
+  const other = drawn(A, B, D, E, C), built = { line: other, time: 1500, tolls: false, paying: 0, shape: 'b', via: ['N4'] };
+  const run = async (more = {}) => {
+    const s = scouting({ built, paying: 80000, ...more });
+    Object.assign(s.route, more.route);
+    s.scout.installed(s.route);
+    s.scout.tick(Date.now() + 8000);
+    await settle();
+    s.scout.tick(Date.now());
+    return s;
+  };
+  const s = await run();
+  assert.equal(s.alerts.current.title, '8,00 € de moins');
+  assert.equal(s.alerts.current.detail, 'sans péage · 1 min de plus');
+  assert.equal((await run({ route: { chosen: true } })).alerts.current, null);
+  assert.equal((await run({ settings: { tips: false } })).alerts.current, null);
+  assert.equal((await run({ paying: 9000 })).alerts.current, null, 'moins de deux euros');
+});
+
+test('pause : avec l’aire de repos devant, et un bouton pour l’ajouter', () => {
+  const said = [], alerts = new Alerts({ say: (t, o) => said.push(o.parts) });
+  let added = 0;
+  alerts.tired(7300, { name: 'Aire de Beaune-Tailly', away: 12000 }, () => added++);
+  assert.equal(alerts.current.detail, 'Aire de Beaune-Tailly dans 12 km');
+  assert.deepEqual(said[0], ['pause', 'rest']);
+  alerts.accept();
+  assert.equal(added, 1);
+  alerts.tired(7260);
+  assert.equal(alerts.current.detail, '2 h 01 de route');
+  assert.equal(alerts.current.no, null);
+});
+
+// ---------------------------------------------------------------- Peu d'argent sur la carte
+
+test('stations : les horaires de caisse, tels que l’État les écrit', () => {
+  const week = deskHours('Automate-24-24, Lundi06.15-20.30, Mardi08.00-12.00 et 14.00-19.00, Mercredi, Jeudi20.00-02.00, Vendredi00.00-23.59, Samedi01.00-01.00, Dimanche');
+  assert.deepEqual(week, [[[375, 1230]], [[480, 720], [840, 1140]], [], [[1200, 1560]], [[0, 1440]], [], []]);
+  assert.equal(deskHours('Automate-24-24, Lundi, Mardi, Mercredi, Jeudi, Vendredi, Samedi, Dimanche'), null);
+  assert.equal(deskHours(''), null);
+});
+
+test('stations : payer avec 10 €, à la caisse ouverte ou là où tu l’as noté, jamais promis ailleurs', () => {
+  const all = (x) => ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'].map((d) => d + x).join(', '), day = new Date(2026, 11, 28, 15, 0), night = new Date(2026, 11, 28, 2, 0), notes = {};
+  const see = (s, now = day, n = notes) => { const p = payment({ id: '1', hours: '', robot: false, ...s }, { now, notes: n }); return [p.can, p.why, p.text]; };
+  const shop = { robot: true, hours: 'Automate-24-24, ' + all('08.30-20.00') };
+  assert.deepEqual(see(shop), [true, 'desk', 'Caisse jusqu’à 20:00']);
+  assert.deepEqual(see(shop, night), [false, 'robot', 'Automate : 100 à 150 €']);
+  assert.deepEqual(see(shop, night, { 1: 'low' }), [true, 'low', 'Plafond dynamique']);
+  assert.deepEqual(see(shop, night, { 1: 'high' }), [false, 'high', 'Plafond fixe : 100 à 150 €']);
+  assert.equal(see(shop, day, { 1: 'high' })[1], 'desk', 'caisse ouverte : on paie juste ce qu’on prend');
+  // Automate déclaré ouvert jour et nuit, ou enseigne sans personne : ce n'est pas une caisse.
+  assert.equal(see({ robot: true, hours: 'Automate-24-24, ' + all('00.00-23.59') })[1], 'robot');
+  assert.equal(see({ brand: 'Esso Express', hours: all('08.00-20.00') })[1], 'robot');
+  // Sur l'autoroute, quelqu'un à toute heure ; au village, fermé la nuit.
+  assert.deepEqual(see({ hours: all('00.00-23.59') }, night), [true, 'desk', 'Caisse jour et nuit']);
+  assert.deepEqual(see({ hours: all('07.00-19.00') }, night), [false, 'shut', 'Ouvre à 07:00']);
+  assert.deepEqual(see({}), [null, 'unknown', '']);
+  noteCap('12', 'low');
+  noteCap('13', 'high');
+  noteCap('12', 'high');
+  assert.deepEqual(caps(), { 13: 'high', 12: 'high' });
+  noteCap('12', 'high');
+  assert.deepEqual(caps(), { 13: 'high' });
+});
+
+test('code : jamais deux méthodes du même nom dans une classe, ni deux gestes pour le même bouton', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs'), root = new URL('../web/js/', import.meta.url);
+  for (const file of readdirSync(root).filter((f) => f.endsWith('.js'))) {
+    const text = readFileSync(new URL(file, root), 'utf8');
+    let name = null, seen = new Set();
+    for (const line of text.split('\n')) {
+      const open = line.match(/^(?:export )?class (\w+)/);
+      if (open) [name, seen] = [open[1], new Set()]; else if (line.startsWith('}')) name = null;
+      const m = name && line.match(/^ {2}(?:static )?(?:async )?(get |set )?(#?\w+)\s*(?:=[^=]|\()/);
+      if (!m || ['if', 'for', 'while', 'switch', 'return', 'super'].includes(m[2])) continue;
+      const id = (m[1] ?? '') + m[2];
+      assert.ok(!seen.has(id), `${file} : ${name}.${id} est écrit deux fois`);
+      seen.add(id);
+    }
+    const hits = [...text.matchAll(/hit\('([\w-]+)'\)/g)].map((m) => m[1]);
+    assert.deepEqual(hits.filter((h, i) => hits.indexOf(h) !== i), [], `${file} : bouton compris deux fois`);
+  }
 });

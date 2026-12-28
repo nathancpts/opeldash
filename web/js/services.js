@@ -184,6 +184,8 @@ export function readStations(j, kind, from, now = Date.now()) {
       address: tidy(r.adresse),
       city: tidy(r.ville),
       lat, lon, updated,
+      // Horaires de la caisse, et automate ouvert jour et nuit : purse.js en déduit si l'on peut payer avec peu sur sa carte.
+      hours: r.horaires_jour ?? '', robot: /^(oui|1|true)$/i.test(r.horaires_automate_24_24 ?? '') || /automate/i.test(r.horaires_jour ?? ''),
       price: cost,
       distance: distance(from, { lat, lon }),
     }];
@@ -198,12 +200,17 @@ const around = (p) => `geom'POINT(${p.lon.toFixed(5)} ${p.lat.toFixed(5)})'`;
 /** Stations autour d'un point, la plus proche d'abord ; ou le long d'une route quand il y en a plusieurs, la moins chère d'abord. */
 export async function askStations(points, kind, km, from = points[0]) {
   const one = points.length === 1;
-  return readStations(await request(STATIONS + query({
-    select: `id,adresse,ville,geom,${kind}_prix,${kind}_maj`,
+  const ask = (more) => request(STATIONS + query({
+    select: `id,adresse,ville,geom,${kind}_prix,${kind}_maj${more}`,
     where: `(${points.map((p) => `within_distance(geom, ${around(p)}, ${km}km)`).join(' or ')}) and ${kind}_prix is not null`,
     order_by: one ? `distance(geom, ${around(from)})` : `${kind}_prix`,
     limit: one ? 20 : 100,
-  })), kind, from);
+  }));
+  // Un champ renommé par l'État ne doit pas faire perdre les prix.
+  return readStations(await ask(',horaires_jour,horaires_automate_24_24').catch((e) => {
+    if (e?.status !== 400) throw e;
+    return ask('');
+  }), kind, from);
 }
 
 /** Prix des carburants en direct : données officielles de l'État (data.economie.gouv.fr), autour de la voiture. */

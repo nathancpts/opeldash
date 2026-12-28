@@ -1,9 +1,9 @@
 // Info trafic en direct : accidents, incendies, routes barrées, travaux, bouchons. Source : TomTom, avec une clé gratuite
 // que chaque conducteur colle dans les réglages. Elle reste sur l'iPad et n'est envoyée qu'à TomTom.
 import { Emitter, HttpError, query, request, store } from './base.js';
-import { EARTH, clamp, delta, distance, normalize } from './geo.js';
+import { EARTH, clamp, decodePolyline6, delta, distance, normalize, slim } from './geo.js';
 
-const HOST = 'https://api.tomtom.com/maps/orbis/traffic/';
+const HOST = 'https://api.tomtom.com/maps/orbis/traffic/', ROUTING = 'https://api.tomtom.com/routing/1/calculateRoute/';
 const ATTRIBUTES = 'incidents(type,geometry(type,coordinates),properties(id,iconCategory,magnitudeOfDelay,events(description,code,iconCategory),from,to,lengthInMeters,delayInSeconds,roadNumbers))';
 /** Offre gratuite, par mois : 2 500 demandes d'incidents et 20 000 calculs d'itinéraire. On garde une marge. */
 const MONTHLY = 2400, ROUTES = 18000;
@@ -216,6 +216,15 @@ export function dueAt(hazards, timeAt, now = Date.now()) {
   return out.sort((a, b) => (weight[a.kind] ?? 3) - (weight[b.kind] ?? 3) || a.start - b.start).slice(0, 5).sort((a, b) => a.start - b.start);
 }
 
+const without = (avoid) => Object.entries({ tolls: 'tollRoads', highways: 'motorways', ferries: 'ferries' }).filter(([k]) => avoid[k]).map(([, v]) => '&avoid=' + v).join('');
+
+/** Réponse de TomTom à une comparaison : ta route d'abord, puis celles qui font mieux. */
+export function readComparison(json) {
+  const points = (route) => (route.legs ?? []).flatMap((l) => l.points?.map((p) => ({ lat: p.latitude, lon: p.longitude })) ?? decodePolyline6(l.encodedPolyline ?? '', 10 ** (l.encodedPolylinePrecision ?? 5)));
+  const [mine, ...rest] = (json?.routes ?? []).map((r) => ({ seconds: r.summary?.travelTimeInSeconds, delay: r.summary?.trafficDelayInSeconds ?? 0, points: points(r) }));
+  return mine?.seconds > 0 ? { mine, better: rest.filter((b) => b.seconds > 0 && b.points.length > 1).sort((a, b) => a.seconds - b.seconds) } : null;
+}
+
 export class TrafficService extends Emitter {
   /** off (pas de clé), waiting, ready, refused, quota, offline. */
   state = 'off';
@@ -317,13 +326,37 @@ export class TrafficService extends Emitter {
   async travel(points, { depart = null, avoid = {} } = {}) {
     if (!this.live || this.#used('tomtom.routes') >= ROUTES) return null;
     this.#used('tomtom.routes', true);
-    const skip = Object.entries({ tolls: 'tollRoads', highways: 'motorways', ferries: 'ferries' }).filter(([k]) => avoid[k]).map(([, v]) => '&avoid=' + v).join('');
-    const r = await request(`https://api.tomtom.com/routing/1/calculateRoute/${points.map((p) => `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`).join(':')}/json?${query({
+    const r = await request(`${ROUTING}${points.map((p) => `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`).join(':')}/json?${query({
       key: this.#key, traffic: true, departAt: depart && depart > Date.now() + 60000 ? new Date(depart).toISOString().slice(0, 19) + 'Z' : 'now',
       computeTravelTimeFor: 'all', routeType: 'fastest', travelMode: 'car', routeRepresentation: 'summaryOnly',
-    })}${skip}`, { timeout: 12000 });
+    })}${without(avoid)}`, { timeout: 12000 });
     const s = r?.routes?.[0]?.summary;
     return s?.travelTimeInSeconds > 0 ? { seconds: s.travelTimeInSeconds, free: s.noTrafficTravelTimeInSeconds ?? s.travelTimeInSeconds, meters: s.lengthInMeters } : null;
+  }
+
+  /**
+   * Une route telle qu'elle roule en ce moment : { mine: { seconds, delay }, better: [{ seconds, delay, points }] }. `better` : demande aussi les routes
+   * plus rapides, s'il y en a. `points` : ce qu'il reste de la route. null sans clé, ou quand le compte du mois est atteint. Rejette sans réponse.
+   */
+  async compare(points, { avoid = {}, better = false, lead = 30 } = {}) {
+    if (!this.live || points.length < 2) return null;
+    const list = slim(points), ends = [list[0], list[list.length - 1]].map((p) => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`).join(':');
+    const body = JSON.stringify({ supportingPoints: list.map(({ lat, lon }) => ({ latitude: +lat.toFixed(6), longitude: +lon.toFixed(6) })) });
+    const ask = async (shape) => {
+      if (this.#used('tomtom.routes') >= ROUTES) return null;
+      this.#used('tomtom.routes', true);
+      return request(`${ROUTING}${ends}/json?${query({
+        key: this.#key, traffic: true, routeType: 'fastest', travelMode: 'car', routeRepresentation: shape,
+        ...(better ? { maxAlternatives: 2, alternativeType: 'betterRoute', minDeviationTime: lead } : {}),
+      })}${without(avoid)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, timeout: 16000 });
+    };
+    try {
+      return readComparison(await ask(better ? 'encodedPolyline' : 'summaryOnly'));
+    } catch (e) {
+      // Une écriture du tracé que TomTom ne connaîtrait plus : on redemande la plus ancienne.
+      if (e?.status !== 400 || !better) throw e;
+      return readComparison(await ask('polyline'));
+    }
   }
 
   /** Fermetures et chantiers le long d'un tracé, à l'heure où l'on y passera. `timeAt(mètres)` : heure de passage. null sans clé. */

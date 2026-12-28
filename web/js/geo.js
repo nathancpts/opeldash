@@ -155,7 +155,7 @@ export class RouteLine {
 }
 
 /** Décode un tracé Valhalla (polyline à 6 décimales). */
-export function decodePolyline6(text) {
+export function decodePolyline6(text, unit = 1e6) {
   const out = [];
   let i = 0, lat = 0, lon = 0;
   const next = () => {
@@ -170,7 +170,36 @@ export function decodePolyline6(text) {
   while (i < text.length) {
     lat += next();
     lon += next();
-    out.push({ lat: lat / 1e6, lon: lon / 1e6 });
+    out.push({ lat: lat / unit, lon: lon / unit });
   }
   return out;
+}
+
+/** Le même tracé avec moins de points : jamais à plus de quelques mètres du vrai, ni plus de `gap` mètres entre deux points. */
+export function slim(points, { most = 2400, gap = 400 } = {}) {
+  const at = [0], k = Math.cos((points[0]?.lat ?? 0) * RAD);
+  for (let i = 1; i < points.length; i++) at.push(at[i - 1] + distance(points[i - 1], points[i]));
+  const m = EARTH * RAD;
+  for (let near = 4, wide = gap; ; near *= 2, wide *= 2) {
+    const keep = new Uint8Array(points.length), todo = [[0, points.length - 1]];
+    keep[0] = keep[points.length - 1] = 1;
+    while (todo.length) {
+      const [a, b] = todo.pop();
+      if (b - a < 2) continue;
+      const p = points[a], q = points[b], dx = (q.lon - p.lon) * k * m, dy = (q.lat - p.lat) * m, len2 = dx * dx + dy * dy;
+      let far = 0, cut = (a + b) >> 1;
+      for (let i = a + 1; i < b; i++) {
+        const x = (points[i].lon - p.lon) * k * m, y = (points[i].lat - p.lat) * m, t = len2 > 0 ? clamp((x * dx + y * dy) / len2, 0, 1) : 0, d = Math.hypot(x - t * dx, y - t * dy);
+        if (d > far) {
+          far = d;
+          if (d > near) cut = i;
+        }
+      }
+      if (far <= near && at[b] - at[a] <= wide) continue;
+      keep[cut] = 1;
+      todo.push([a, cut], [cut, b]);
+    }
+    const out = points.filter((_, i) => keep[i]);
+    if (out.length <= most || near > 200) return out;
+  }
 }

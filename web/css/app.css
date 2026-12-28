@@ -224,7 +224,20 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 @keyframes ripple { to { transform: scale(1.5); opacity: 0; } }
 .alert .title { display: block; font-size: 2.5rem; line-height: 1.12; font-weight: 650; letter-spacing: -.012em; }
 .alert .detail { display: block; margin-top: .3rem; font-size: 1.8rem; line-height: 1.25; color: var(--soft); }
-.alert .act { height: 5.6rem; padding: 0 2rem; margin-right: .5rem; border-radius: 2.8rem; background: rgb(var(--ink)); color: var(--on-ink); font-size: 1.9rem; font-weight: 650; }
+.alert { cursor: pointer; }
+.alert:active { transform: scale(.985); }
+.alert .act { display: grid; place-items: center; height: 5.6rem; padding: 0 2rem; margin-right: .5rem; border-radius: 2.8rem; background: rgb(var(--ink)); color: var(--on-ink); font-size: 1.9rem; font-weight: 650; }
+/* « Nouveautés » : un bouton par ligne pour essayer. */
+.news .line { min-height: 9.4rem; }
+.news .try { flex: none; height: 5.2rem; padding: 0 2rem; border-radius: 2.6rem; background: rgb(var(--ink)); color: var(--on-ink); font-size: 1.8rem; font-weight: 650; }
+/* Une proposition pendant le trajet : « Prendre », une croix, et le temps qu'il reste pour répondre. */
+.alert.offer { width: min(100%, 56rem); overflow: hidden; padding-bottom: 1.7rem; }
+.guiding .notes > .alert.offer { width: min(56rem, calc(100vw - 2 * var(--m))); }
+.alert .acts { display: flex; align-items: center; gap: .9rem; }
+.alert.offer .act { margin: 0; background: linear-gradient(160deg, #4b93ff, #1f6bff); color: #fff; box-shadow: 0 .6rem 2rem -.6rem rgb(31 107 255 / .8); }
+.alert .no { display: grid; place-items: center; width: 5.6rem; height: 5.6rem; margin-right: .5rem; border-radius: 50%; background: var(--well); }
+.alert .left { position: absolute; left: 0; bottom: 0; width: 100%; height: .5rem; background: var(--hue); transform-origin: left; animation: drain linear forwards; }
+@keyframes drain { to { transform: scaleX(0); } }
 
 /* ------------------------------------------------------------ Boutons de carte */
 .mapbar { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 1.4rem; transition: padding .4s var(--ease); }
@@ -691,6 +704,7 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .ways .empty .main-button { margin: 1.6rem auto 0; padding: 0 3rem; background: var(--well); color: inherit; }
 .sheet.fuel .via .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -2rem; padding: 0 2rem; }
 .sheet.fuel .via .chips button { flex: none; }
+.sheet.fuel .via { flex-wrap: wrap; row-gap: 1rem; } .sheet.fuel .via > * { flex: 1 1 100%; min-width: 0; }
 .via .chips::-webkit-scrollbar { display: none; }
 .pump .cost { width: 11.8rem; font-size: 2.3rem; }
 .pump .cost i { font-style: normal; font-weight: 500; font-size: .8em; margin-right: .2em; color: var(--soft); }
@@ -698,6 +712,13 @@ body.night[data-dim="deep"]::after { opacity: .5; }
 .picked { padding: .4rem 1.6rem 1.6rem; border: 0 !important; background: rgb(var(--ink) / .07); font-size: 1.75rem; line-height: 1.4; color: var(--soft); }
 .picked p + p { margin-top: .4rem; }
 .picked .main-button { width: 100%; margin-top: 1.2rem; }
+/* Payer avec peu sur sa carte : vert, c'est possible ; orange, l'automate veut son forfait. */
+.pay { display: flex !important; align-items: center; gap: .6rem; margin-top: .25rem; font-weight: 600; }
+.pay svg { flex: none; }
+.pay.yes, .picked .pay.yes { color: #1f9d4d; } .pay.no, .picked .pay.no { color: #b96a00; } .pay.shut { color: #d3302a; }
+.night .pay.yes, .night .picked .pay.yes { color: #54df88; } .night .pay.no, .night .picked .pay.no { color: #ffb350; } .night .pay.shut { color: #ff7a70; }
+.cap { display: grid; gap: .7rem; margin-top: 1.1rem; }
+.cap .chips { margin: 0; }
 
 /* Curseurs : consommation, réservoir, niveau */
 .slider .read { flex: none; font-size: 2.5rem; }
@@ -856,8 +877,18 @@ input[type="search"]::-webkit-search-cancel-button { display: none; -webkit-appe
 /* ------------------------------------------------------------ Démarrage et accueil de la première fois */
 #boot { position: absolute; inset: 0; z-index: 10; overflow: hidden; }
 #boot > *, #boot .stage > *, #boot .plate > *, #boot .lines *, #boot .full img { position: absolute; }
-#boot .blank { inset: 0; background: #06080c; }
+#boot .blank { inset: 0; background: #06080c; transition: background .2s; }
+#boot .race { inset: 0; width: 100%; height: 100%; z-index: 2; }
+/* La flèche de l'ouverture se pose sur la carte, là où est la voiture. */
+.lander { position: absolute; width: 0; height: 0; perspective: 700px; pointer-events: none; }
+.lander > * { position: absolute; left: -40px; top: -40px; width: 80px; height: 80px; }
+.lander svg { filter: drop-shadow(0 0 14px rgb(60 140 255 / .95)) drop-shadow(0 8px 10px rgb(0 0 0 / .35)); }
+.lander path { fill: #fff; }
+.day .lander path { fill: #1f6bff; }
+.lander i { border-radius: 50%; border: 3px solid #5cb0ff; box-shadow: 0 0 22px #3a86ff, inset 0 0 22px rgb(58 134 255 / .6); opacity: 0; }
 @media (prefers-color-scheme: light) { #boot .blank { background: #f3f5f8; } }
+#boot.dark .blank { background: #06080c; }
+#boot.light .blank { background: #f3f5f8; }
 #boot .ground { inset: 0; background: radial-gradient(90% 80% at 50% 42%, #0e1729, #06080c 72%); }
 #boot.light .ground { background: radial-gradient(90% 80% at 50% 42%, #fff, #f3f5f8 72%); }
 #boot .halo { background: radial-gradient(closest-side, rgb(96 160 255 / .42), rgb(76 116 255 / .15) 46%, transparent 74%); opacity: 0; }

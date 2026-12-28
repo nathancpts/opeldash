@@ -49,4 +49,7 @@ export function warning(title, { distance, delay = 0, close = false }) {
 }
 
 export const gained = (seconds) => (seconds > 50 ? ['new', 'gain:' + minutes(seconds)] : ['new']);
+/** « Une route plus rapide est possible. » « Vous gagnez huit minutes. » */
+export const quicker = (seconds) => ['faster', 'gain:' + minutes(seconds)];
+export const cheaper = ['cheaper'];
 export const rainIn = (m) => ['rain:' + m];

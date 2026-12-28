@@ -20,10 +20,13 @@ export const KINDS = {
   rain: { title: 'Forte pluie', icon: 'cloud-rain', hue: '#2a6cff', family: 'weather', rank: 13 },
   storm: { title: 'Orage', icon: 'cloud-lightning', hue: '#7438f0', family: 'weather', rank: 14 },
   snow: { title: 'Neige', icon: 'cloud-snow', hue: '#2f9bff', family: 'weather', rank: 15 },
+  faster: { title: 'Route plus rapide', icon: 'route', hue: '#1f6bff', family: 'faster', rank: 16 },
   fuel: { title: 'Plein à prévoir', icon: 'fuel', hue: '#16a457', family: 'stops', rank: 17 },
   charge: { title: 'Recharge à prévoir', icon: 'zap', hue: '#0a9e93', family: 'stops', rank: 18 },
   leave: { title: 'Départ prévu', icon: 'calendar-clock', hue: '#7438f0', family: 'stops', rank: 19 },
-  pause: { title: 'Fais une pause', icon: 'coffee', hue: '#8a5a3b', family: 'pause', rank: 20 },
+  parking: { title: 'Parking', icon: 'square-parking', hue: '#1f6bff', family: 'tips', rank: 20 },
+  update: { title: 'Nouvelle version', icon: 'download', hue: '#7438f0', family: 'update', rank: 22 },
+  pause: { title: 'Fais une pause', icon: 'coffee', hue: '#8a5a3b', family: 'pause', rank: 21 },
 };
 
 /** Couleur sur la carte : rouge quand ça bloque, orange quand on passe quand même. */
@@ -86,17 +89,35 @@ export class Alerts extends Emitter {
     this.#hide();
   }
 
-  /** Alerte ponctuelle décidée ailleurs, par exemple « Itinéraire modifié ». `act` : texte du bouton, `run` : ce qu'il fait. */
-  show(kind, title, detail, { seconds = 8, say = null, parts = null, key = title, act = null, run = null } = {}) {
-    this.#put({ key, kind, title, detail, distance: null, pressing: false, hazard: null, act, run }, seconds, say, parts);
-    this.#hold = Date.now() + Math.min(5000, seconds * 1000);
+  /** Le bouton de l'alerte : elle s'efface, et ce qu'elle proposait se fait. */
+  accept() { this.#answer('run'); }
+
+  /** Sa croix. */
+  decline() { this.#answer('no'); }
+
+  #answer(what) {
+    const a = this.current;
+    if (!a) return;
+    this.#told.set(a.key, 9);
+    this.current = null;
+    a[what]?.();
+    this.emit('change');
+  }
+
+  /**
+   * Alerte ponctuelle décidée ailleurs, par exemple « Itinéraire modifié ». `act` : texte du bouton, `run` : ce qu'il fait. `no` : avec une croix, et
+   * ce qu'elle fait. `hold` : secondes pendant lesquelles seule une alerte toute proche peut prendre sa place.
+   */
+  show(kind, title, detail, { seconds = 8, say = null, parts = null, key = title, act = null, run = null, no = null, hold = Math.min(5, seconds) } = {}) {
+    this.#put({ key, kind, title, detail, distance: null, pressing: false, hazard: null, act, run, no, seconds }, seconds, say, parts);
+    this.#hold = Date.now() + hold * 1000;
   }
 
   /**
    * Appelé chaque seconde. `hazards` : perturbations avec `start` et `end` en mètres ; `along` : où en est la voiture.
-   * `allow(famille)` dit ce que le conducteur a choisi de recevoir.
+   * `allow(famille)` dit ce que le conducteur a choisi de recevoir. `rest(secondes)` : cherche une aire avant de proposer une pause.
    */
-  update({ now = Date.now(), along = 0, speed = 0, hazards = [], weather = null, driven = 0, allow = () => true, speaks = true }) {
+  update({ now = Date.now(), along = 0, speed = 0, hazards = [], weather = null, driven = 0, allow = () => true, speaks = true, rest = null }) {
     this.speaks = speaks;
     this.ahead = hazards.filter((h) => h.end + 30 > along && allow(KINDS[h.kind].family)).map((h) => ({ ...h, distance: Math.max(0, h.start - along) }));
     const c = this.current;
@@ -136,9 +157,16 @@ export class Alerts extends Emitter {
     if (speed > 3) this.#sky(now, weather, allow);
     if (allow('pause') && driven >= 7200 * (this.#pauses + 1)) {
       this.#pauses = Math.floor(driven / 7200);
-      this.show('pause', 'Fais une pause', `${duration(driven)} de route`, { seconds: 15, say: 'Vous roulez depuis longtemps. Pensez à faire une pause.', parts: ['pause'] });
+      if (rest) rest(driven); else this.tired(driven);
     }
     if (driven < 60) this.#pauses = 0;
+  }
+
+  /** Deux heures de route : une pause. `area` : l'aire de repos devant, s'il y en a une, avec `away` en mètres. */
+  tired(driven, area = null, add = null) {
+    const say = 'Vous roulez depuis longtemps. Pensez à faire une pause.';
+    if (area) this.show('pause', 'Fais une pause', `${area.name} dans ${written(area.away)}`, { seconds: 22, hold: 12, act: 'Ajouter', run: add, no: () => {}, say: say + ' Une aire de repos est sur votre route.', parts: ['pause', 'rest'] });
+    else this.show('pause', 'Fais une pause', `${duration(driven)} de route`, { seconds: 15, say, parts: ['pause'] });
   }
 
   /** Météo : seulement ce qui change la conduite, et au plus une fois toutes les trois heures. */

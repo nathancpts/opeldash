@@ -2,7 +2,7 @@
 import { Emitter, link, spoken, store } from './base.js';
 import { distance } from './geo.js';
 import { inMeters, manoeuvre, then } from './phrases.js';
-import { findRoute, findRoutes, noWay, sentence } from './route.js';
+import { findRoute, findRoutes, noWay, secondsAt, sentence } from './route.js';
 
 const PATIENT = 'Pas de réseau. Le trajet démarre tout seul dès qu’il revient.';
 
@@ -249,7 +249,7 @@ export class Navigator extends Emitter {
       next: after && !after.leaving && after.at - step.at < 180 ? after : null,
       distance: Math.max(0, step.at - along),
       remaining,
-      seconds: (time * remaining) / Math.max(1, line.length),
+      seconds: Math.max(0, time - secondsAt(this.route, along)),
       along,
       /** Longueur entre la manœuvre précédente et celle-ci, pour la barre d'approche. */
       leg: Math.max(1, step.at - (steps[i - 1]?.at ?? 0)),

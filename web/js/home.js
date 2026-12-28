@@ -44,7 +44,7 @@ export class Home {
         </section>
       </div>
       <div class="notes">
-        <button class="alert glass" data-do="alert" hidden></button>
+        <div class="alert glass" role="button" data-do="alert" hidden></div>
         <div class="help glass" hidden></div>
         <div class="note glass" hidden></div>
       </div>
@@ -122,9 +122,9 @@ export class Home {
           model.dodge(a.hazard);
           return;
         }
-        model.alerts.dismiss();
-        a?.run?.();
+        model.alerts.accept();
       },
+      decline: () => model.alerts.decline(),
       hazards: () => model.emit('sheet', 'hazards'),
       tilt: () => {
         model.tilt.ask();
@@ -474,8 +474,11 @@ export class Home {
     a.dodge = !!a.hazard && ['jam', 'accident', 'closed', 'fire', 'flood'].includes(a.kind) && this.model.nav.phase === 'guiding' && !this.model.demo;
     html(alert, [a.key, a.pressing, a.dodge].join(), () => {
       alert.style.setProperty('--hue', k.hue);
-      return `<span class="badge">${icon(k.icon, '3.9rem', 2.3)}</span><span><b class="title"></b><span class="detail cut"></span></span>${a.dodge || a.act ? `<span class="act" style="display:grid;place-items:center">${a.dodge ? 'Éviter' : a.act}</span>` : ''}`;
+      const act = a.dodge || a.act ? `<span class="act">${a.dodge ? 'Éviter' : a.act}</span>` : '';
+      // Une proposition : deux réponses, et le temps qu'il reste pour la prendre.
+      return `<span class="badge">${icon(k.icon, '3.9rem', 2.3)}</span><span><b class="title"></b><span class="detail cut"></span></span>${a.no ? `<span class="acts">${act}<button class="no" data-do="decline" aria-label="Non merci">${icon('x', '2.6rem', 2.8)}</button></span><i class="left" style="animation-duration:${a.seconds}s"></i>` : act}`;
     });
+    alert.classList.toggle('offer', !!a.no);
     alert.classList.toggle('pressing', a.pressing);
     text(alert.querySelector('.title'), a.distance ? (a.distance === 'Maintenant' ? a.title : `${a.title} à ${a.distance}`) : a.title);
     text(alert.querySelector('.detail'), a.detail);

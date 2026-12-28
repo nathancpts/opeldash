@@ -111,9 +111,29 @@ export function readRoute(reply) {
   if (steps[steps.length - 1]?.kind !== 'arrive') {
     steps.push({ kind: 'arrive', text: 'Vous arrivez à destination', road: null, at: line.length, clip: 'm:4' });
   }
-  const s = reply.trip.summary ?? {};
+  const s = reply.trip.summary ?? {}, time = s.time ?? line.length / 12;
   const paying = leg.maneuvers.reduce((sum, m) => sum + (m.toll ? (m.length ?? 0) * 1000 : 0), 0);
-  return { line, steps, time: s.time ?? line.length / 12, tolls: !!s.has_toll, paying, shape: leg.shape, via: mainRoads(leg.maneuvers) };
+  return { line, steps, time, table: timetable(leg.maneuvers, line, time), tolls: !!s.has_toll, paying, shape: leg.shape, via: mainRoads(leg.maneuvers) };
+}
+
+/** Temps écoulé à chaque manœuvre, [mètres, secondes] : dix kilomètres de ville ne durent pas comme dix kilomètres d'autoroute. */
+function timetable(maneuvers, line, total) {
+  const out = [];
+  let sum = 0;
+  for (const m of maneuvers) {
+    out.push([line.along(m.begin_shape_index ?? 0), sum]);
+    sum += m.time ?? NaN;
+  }
+  return sum > 0 ? [...out.map(([d, s]) => [d, (s * total) / sum]), [line.length, total]] : null;
+}
+
+/** Secondes de route entre le départ et ce point, sans les bouchons. */
+export function secondsAt({ table, time, line }, along) {
+  if (!table) return (time * along) / Math.max(1, line.length);
+  let i = 1;
+  while (i < table.length - 1 && table[i][0] < along) i++;
+  const [a, s] = table[i - 1], [b, t] = table[i];
+  return b > a ? s + (t - s) * Math.min(1, Math.max(0, (along - a) / (b - a))) : t;
 }
 
 /** Les deux routes où l'on passe le plus de temps, dans l'ordre où on les prend : « A86 », « A13 ». */
@@ -171,8 +191,8 @@ const at = (p, course) => ({
 /** Le serveur répond 400 quand aucun chemin n'existe. Tout le reste est une absence de réponse : à redemander plus tard. */
 export const noWay = (e) => e?.status === 400;
 
-const demand = (from, to, { course = null, avoid = {}, blocked = [] }) => ({
-  locations: [at(from, course), at(to)],
+const demand = (from, to, { course = null, avoid = {}, blocked = [], through = [] }) => ({
+  locations: [at(from, course), ...through.map((p) => ({ ...at(p, p.bearing), heading_tolerance: 45, type: 'through' })), at(to)],
   costing: 'auto',
   costing_options: options(avoid),
   directions_options: { units: 'kilometers', language: 'fr-FR' },
@@ -180,7 +200,7 @@ const demand = (from, to, { course = null, avoid = {}, blocked = [] }) => ({
   ...(blocked.length ? { exclude_locations: blocked.slice(0, 40).map((p) => at(p)) } : {}),
 });
 
-/** `avoid` : { tolls, highways, ferries }. `blocked` : points de routes barrées ou bouchées à contourner. */
+/** `avoid` : { tolls, highways, ferries }. `blocked` : points de routes barrées ou bouchées à contourner. `through` : points où passer, dans l'ordre. */
 export const findRoute = async (from, to, wish = {}) => readRoute(await askValhalla('route', demand(from, to, wish), 15000));
 
 /** Les routes possibles, la plus rapide d'abord : trois au plus, et vraiment différentes. */

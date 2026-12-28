@@ -7,7 +7,7 @@ import { money } from './garage.js';
 import { findNearby } from './nearby.js';
 import { searchPlaces } from './places.js';
 import { REASONS } from './player.js';
-import { travelTime } from './route.js';
+import { findRoute, travelTime } from './route.js';
 import { FUELS, askStations, askValhalla, byPrice, pickRoad } from './services.js';
 import { VOICES } from './voice.js';
 
@@ -74,6 +74,18 @@ const TESTS = [
     if (!t.hasKey) return off('Pas activée : il faut ta clé TomTom, dans Réglages › Alertes');
     if (t.state === 'waiting' || t.state === 'offline') await t.update(here, { rush: true });
     return { ready: () => good(`En direct, ${plural(t.incidents.length, 'perturbation')} autour de toi`), refused: () => bad('Clé refusée : colle-la à nouveau dans Réglages › Alertes'), quota: () => soft('Limite gratuite du mois atteinte, de retour le mois prochain') }[t.state]?.() ?? bad('TomTom ne répond pas');
+  }],
+  ['faster', 'Routes plus rapides', 'zap', async (m) => {
+    if (!m.traffic.hasKey) return off('Il faut ta clé TomTom, dans Réglages › Alertes');
+    // La route en cours, ou une petite route d'essai depuis ici.
+    const { lat, lon } = m.here, p = m.nav.phase === 'guiding' ? m.nav.progress : null, points = p ? m.nav.route.line.rest(p.along) : (await findRoute(m.here, { lat: lat + 0.03, lon: lon + 0.03 }))?.line.points;
+    if (!points) return soft('Aucune route trouvée autour d’ici pour essayer');
+    try {
+      const r = await m.traffic.compare(points, { better: true });
+      return r ? good(`Trafic du moment lu sur une route de ${duration(r.mine.seconds)}`) : soft('TomTom répond, mais sans durée');
+    } catch (e) {
+      return [401, 403].includes(e.status) ? bad('Ta clé TomTom ne donne pas accès aux itinéraires') : e.status ? bad(`TomTom refuse la demande (${e.status})`) : bad(MUTE);
+    }
   }],
   ['google', 'Fiches Google', 'star', async ({ details: d }) => (d.key ? good(`Activées, ${plural(d.used.places, 'fiche')} ce mois-ci`) : off('Pas activées : Réglages › Adresses'))],
   ['music', 'Spotify', 'music', async ({ spotify: s }) => {

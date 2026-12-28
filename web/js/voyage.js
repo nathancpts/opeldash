@@ -2,7 +2,7 @@
 // sur la route, et ce qu'il faut savoir ce jour-là. Tout est calculé depuis l'iPad, avec les mêmes services gratuits que le guidage.
 import { Emitter, link, query, request, store } from './base.js';
 import { distance } from './geo.js';
-import { findRoute, noWay } from './route.js';
+import { findRoute, noWay, secondsAt } from './route.js';
 import { findStops, planStops, stopPlace } from './stops.js';
 import { nameStations } from './brands.js';
 
@@ -241,7 +241,7 @@ export class Voyage extends Emitter {
         if (stale()) return null;
         gap ||= plan.gap;
         for (const [k, s] of plan.stops.entries()) {
-          const at = from + ((drive * s.along) / leg.line.length + rested + s.detour.seconds / 2) * 1000;
+          const at = from + ((drive * secondsAt(leg, s.along)) / Math.max(1, leg.time) + rested + s.detour.seconds / 2) * 1000;
           items.push({ kind: 'halt', time: at, stop: s, key: `${i}:${k}` });
           rested += s.minutes * 60 + s.detour.seconds;
           meters += s.detour.meters;

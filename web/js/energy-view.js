@@ -5,6 +5,7 @@ import { MODELS, money } from './garage.js';
 import { icon } from './icons.js';
 import { safe } from './music.js';
 import { plain } from './places.js';
+import { ADVICE, caps, payment } from './purse.js';
 import { FUELS, byPrice } from './services.js';
 
 const unit = (v, digits = 3) => decimal(v, digits) + ' €';
@@ -36,10 +37,11 @@ export function pumps(model, all = false) {
   return garage.electric ? choose(charge.stations, settings, all) : [...fuel.stations].sort(byPrice);
 }
 
-/** Étiquettes de prix posées sur la carte. */
-export function pins(model, all, picked) {
-  const { garage, settings } = model, list = pumps(model, all).slice(0, 40);
-  return list.map((s, i) => ({ id: s.id, lat: s.lat, lon: s.lon, label: unit(s.price, garage.electric ? 2 : 3).replace(' €', ''), look: s.id === picked ? 'on' : i === 0 ? 'best' : garage.electric && oversized(s, settings) ? 'dim' : 'plain', rank: s.id === picked ? -1 : i }));
+/** Étiquettes de prix posées sur la carte. `tight` : on cherche où payer avec peu sur sa carte, les autres pâlissent. */
+export function pins(model, all, picked, tight = false) {
+  const { garage, settings } = model, notes = tight ? caps() : null, fit = (s) => !tight || garage.electric || payment(s, { notes }).can;
+  const list = pumps(model, all).sort((a, b) => !fit(a) - !fit(b)).slice(0, 40);
+  return list.map((s, i) => ({ id: s.id, lat: s.lat, lon: s.lon, label: unit(s.price, garage.electric ? 2 : 3).replace(' €', ''), look: s.id === picked ? 'on' : !fit(s) ? 'dim' : i === 0 ? 'best' : garage.electric && oversized(s, settings) ? 'dim' : 'plain', rank: s.id === picked ? -1 : i }));
 }
 
 const place = (s, electric) => (electric ? { name: s.name, detail: [s.address, s.city].filter(Boolean).join(', '), lat: s.lat, lon: s.lon } : { name: s.brand || `Station, ${s.city}`, detail: s.brand ? [s.address, s.city].filter(Boolean).join(', ') : s.address, lat: s.lat, lon: s.lon });
@@ -60,26 +62,40 @@ function level(model) {
     <div class="set duo1"><button data-full>${garage.electric ? 'Chargée à 100 %' : 'Plein fait'}</button><button data-car>Ta voiture</button></div></div>`;
 }
 
-export function energySheet(model, { picked, all }) {
+/** Ce que donnent 10 et 20 € à cette pompe. */
+function little(model, s) {
+  const { garage, settings } = model, one = (euros) => `${euros}\u00a0€\u00a0: ${decimal(euros / s.price, 1)}\u00a0L${garage.known && settings.thirst ? `, environ\u00a0${Math.round(euros / s.price / settings.thirst * 20) * 5}\u00a0km` : ''}`;
+  return `${one(10)}<br>${one(20)}`;
+}
+
+export function energySheet(model, { picked, all, tight = false }) {
   const { garage, settings, fuel, charge } = model, electric = garage.electric, source = electric ? charge : fuel, list = pumps(model, all), best = list[0], half = garage.known ? garage.full * (1 - (garage.part ?? 0.2)) : null;
   const hidden = electric ? charge.stations.filter((s) => fits(s, settings) && oversized(s, settings)).length : 0;
   const via = electric
     ? `<div class="tabs"><button data-all="" class="${all ? '' : 'on'}">Pour ma voiture</button><button data-all="1" class="${all ? 'on' : ''}">Toutes les bornes</button></div>`
-    : `<div class="chips">${Object.entries(FUELS).map(([k, v]) => `<button data-set="fuel:${k}" class="${settings.fuel === k ? 'on' : ''}">${v}</button>`).join('')}</div>`;
+    : `<div class="chips">${Object.entries(FUELS).map(([k, v]) => `<button data-set="fuel:${k}" class="${settings.fuel === k ? 'on' : ''}">${v}</button>`).join('')}</div>
+      <div class="tabs"><button data-tight="" class="${tight ? '' : 'on'}">Toutes</button><button data-tight="1" class="${tight ? 'on' : ''}">Peu sur ma carte</button></div>`;
+  const notes = caps(), paying = new Map(electric ? [] : list.map((s) => [s, payment(s, { notes })]));
   const row = (s) => {
     const on = s.id === picked, big = electric && oversized(s, settings), kw = electric ? useful(s, settings) : 0;
     const detail = electric ? [`${Math.round(s.kw)} kW`, `${s.points} prise${s.points > 1 ? 's' : ''}`, s.city].filter(Boolean).join(' · ') : [s.brand ? s.address : s.city, age(s.updated)].filter(Boolean).join(' · ');
     const more = electric
       ? [settings.battery ? `De 10 à 80 % : environ ${duration(chargeTime(settings.battery * 0.7, kw) * 60)} et ${money(settings.battery * 0.7 * s.price)}` : '', big ? `Ta voiture n’en prendra que ${Math.round(kw)} kW sur ${Math.round(s.kw)}` : '', s.sure ? '' : 'Prix habituel du réseau, à vérifier sur place', s.address]
       : [half ? `Faire le plein (${Math.round(half)} L) : environ ${money(half * s.price)}` : '', best && s !== best && half ? `${money(half * (s.price - best.price))} de plus qu’à la moins chère` : ''];
-    return `<div class="line pump ${on ? 'on' : ''}" role="button" data-pump="${safe(s.id)}"><span class="cost ${s === best ? 'green' : ''}">${electric && !s.sure ? '<i>≈</i>' : ''}${unit(s.price, electric ? 2 : 3)}</span><div class="txt"><b class="cut">${safe(electric ? s.name : s.brand || s.address)}</b><span class="cut">${safe(detail)}</span></div><span class="far">${written(s.distance)}</span></div>
-      ${on ? `<div class="picked">${more.filter(Boolean).map((t) => `<p>${safe(t)}</p>`).join('')}<button class="main-button go-blue" data-leave="${safe(s.id)}">${icon(model.nav.phase === 'guiding' ? 'map-pin-plus' : 'navigation', '2.4rem', 2.4)}${model.nav.phase === 'guiding' ? 'Ajouter l’arrêt' : 'Y aller'}</button></div>` : ''}`;
+    const pay = paying.get(s);
+    return `<div class="line pump ${on ? 'on' : ''}" role="button" data-pump="${safe(s.id)}"><span class="cost ${s === best ? 'green' : ''}">${electric && !s.sure ? '<i>≈</i>' : ''}${unit(s.price, electric ? 2 : 3)}</span><div class="txt"><b class="cut">${safe(electric ? s.name : s.brand || s.address)}</b><span class="cut">${safe(detail)}</span>${pay?.text ? `<span class="cut pay ${pay.can ? 'yes' : pay.why === 'shut' ? 'shut' : 'no'}">${icon(pay.why === 'shut' ? 'clock' : 'credit-card', '1.9rem', 2.4)}${pay.text}</span>` : ''}</div><span class="far">${written(s.distance)}</span></div>
+      ${on ? `<div class="picked">${pay ? `<p class="pay ${pay.can ? 'yes' : 'no'}">${ADVICE[pay.why]}</p><p>${little(model, s)}</p>` : ''}${more.filter(Boolean).map((t) => `<p>${safe(t)}</p>`).join('')}${pay ? `<div class="cap"><span>À l’automate, le plafond</span><div class="chips">${[['low', 'S’adapte à mon solde'], ['high', 'Reste fixe']].map(([k, t]) => `<button data-cap="${k}:${safe(s.id)}" class="${notes[s.id] === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>` : ''}<button class="main-button go-blue" data-leave="${safe(s.id)}">${icon(model.nav.phase === 'guiding' ? 'map-pin-plus' : 'navigation', '2.4rem', 2.4)}${model.nav.phase === 'guiding' ? 'Ajouter l’arrêt' : 'Y aller'}</button></div>` : ''}`;
   };
   const none = source.loading ? (electric ? 'Recherche des bornes…' : 'Recherche des stations…') : source.failed ? 'Pas de réponse pour l’instant, nouvel essai dans une minute' : electric ? 'Aucune borne adaptée à moins de 30 km' : 'Aucune station à moins de 20 km';
-  const body = `${level(model)}<h3>${electric ? 'Le kWh le moins cher d’abord' : 'Le moins cher d’abord'}</h3>${list.length ? `<div class="group">${list.slice(0, 30).map(row).join('')}</div>` : `<div class="empty">${none}</div>`}
+  const shown = list.slice(0, 30), group = (title, some) => (some.length ? `<h3>${title}</h3><div class="group">${some.map(row).join('')}</div>` : ''), easy = shown.filter((s) => paying.get(s)?.can);
+  const lines = !shown.length ? `<h3>${electric ? 'Le kWh le moins cher d’abord' : 'Le moins cher d’abord'}</h3><div class="empty">${none}</div>`
+    : !tight || electric ? group(electric ? 'Le kWh le moins cher d’abord' : 'Le moins cher d’abord', shown)
+      : (easy.length ? group('10 € suffisent', easy) : '<h3>10 € suffisent</h3><div class="empty">Aucune caisse ouverte autour de toi en ce moment</div>')
+        + group('Il faut souvent 100 à 150 €', shown.filter((s) => ['robot', 'high'].includes(paying.get(s).why))) + group('Fermées, ou sans précision', shown.filter((s) => ['shut', 'unknown'].includes(paying.get(s).why)));
+  const body = `${level(model)}${lines}
     <p class="foot">${electric
       ? `${hidden && !all ? `${hidden} borne${hidden > 1 ? 's' : ''} trop puissante${hidden > 1 ? 's' : ''} pour ta voiture (${settings.power} kW au plus) : sans intérêt pour toi. ` : ''}Bornes : fichier officiel IRVE, publié par Open Data Réseaux Énergies. « ≈ » : la borne ne déclare pas son prix, c’est le tarif habituel du réseau.`
-      : 'Prix officiels déclarés par les stations (data.economie.gouv.fr).'}</p>`;
+      : 'Prix et horaires de caisse déclarés par les stations (data.economie.gouv.fr). Aucune liste ne dit quels automates s’adaptent à ton solde : touche une station pour le noter, Opel Dash s’en souvient.'}</p>`;
   return { via, body };
 }
 

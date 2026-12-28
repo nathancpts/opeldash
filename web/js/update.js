@@ -1,5 +1,5 @@
 // Mises à jour : l'appli se télécharge en entier, puis bascule d'un coup sur la nouvelle version.
-import { Emitter } from './base.js';
+import { Emitter, store } from './base.js';
 
 export class Updates extends Emitter {
   /** idle, checking, current, ready, offline. */
@@ -40,7 +40,10 @@ export class Updates extends Emitter {
     }
   }
 
-  apply() { location.reload(); }
+  apply() {
+    store.set('updated', Date.now());
+    location.reload();
+  }
 
   #set(state) {
     this.state = state;

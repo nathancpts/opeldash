@@ -5,7 +5,7 @@ import { wait } from './base.js';
 
 export const VOICES = { lea: 'Léa', hugo: 'Hugo', ipad: 'iPad' };
 /** À changer quand les enregistrements changent : l'iPad les garde pour toujours. */
-const TAKE = 1;
+const TAKE = 2;
 /** Silence après chaque morceau, en secondes : court après une distance, plus long après une phrase finie. */
 const rest = (id) => (id.startsWith('d:') ? 0.05 : id.startsWith('r:') ? 0.12 : 0.22);
 

@@ -28,8 +28,14 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 - Vue autoroute : après 45 secondes à plus de 80 km/h sur une route rapide, un panneau glisse à gauche avec la vitesse, la voiture
   sur sa route et la musique. Il repart avant la sortie. Essai à l'arrêt : Réglages › Conduite › Essayer.
 - Monuments, musées, parcs, gares, hôpitaux et stations-service, chacun avec son pictogramme : les plus connus d'abord.
+- Ouverture : la flèche du GPS s'élance sur une route entre les immeubles, file à l'horizon, allume le logo, puis se pose sur la carte, là où est la
+  voiture. Cinq secondes environ, un toucher la passe (`web/js/intro.js`, dessinée dans son propre fil). Plus courte au choix : Réglages › Affichage.
+- En roulant, Opel Dash propose : une route plus rapide avec le trafic du moment (temps gagné, « Prendre » ou la croix ; Auto ou Non dans
+  Réglages › Alertes), une route sans péage qui dure presque autant, la prochaine aire de repos après deux heures, un parking près de l'arrivée.
+  La route de TomTom est refaite pas à pas par Valhalla ; si les deux ne passent pas au même endroit, rien n'est proposé (`web/js/better.js`).
+- Nouveautés : après chaque mise à jour, une fenêtre dit ce qui a changé, avec un bouton pour essayer (`web/js/news.js`, à tenir à jour).
 - Info trafic TomTom (clé gratuite) : lignes rouges sur les routes, accidents, incendies, travaux, routes barrées contournées toutes seules,
-  heure d'arrivée avec les bouchons. Une seule alerte à la fois, puis elle s'efface. Météo dangereuse et rappel de pause, sans clé.
+  heure d'arrivée avec le trafic du moment. Une seule alerte à la fois, puis elle s'efface. Météo dangereuse et rappel de pause, sans clé.
 - Guidage au choix : dans Opel Dash (tracé et voix) ou dans l'appli Waze. Un toucher sur la manœuvre ouvre les étapes : ajouter un arrêt, tout voir, arrêter,
   autres routes, couper la voix, répéter la consigne, envoyer son heure d'arrivée.
 - Avant de partir : jusqu'à quatre itinéraires, côte à côte sur la carte, avec durée, arrivée, bouchons, prix en carburant ou en recharge, et péage.
@@ -44,6 +50,9 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
   l'énergie et le niveau. Il annonce ensuite ce que coûte chaque trajet, et suit le niveau en roulant. À corriger dans Réglages › Trajet.
 - Énergie : prix du jour des stations pour ton carburant, ou bornes adaptées à la puissance que ta voiture accepte, la moins chère d'abord,
   dans la liste et sur la carte. Le prix d'une borne qui ne le déclare pas est celui, habituel, de son réseau (« ≈ »).
+- Peu d'argent sur la carte : Énergie › « Peu sur ma carte » met d'abord les stations où 10 € suffisent (caisse ouverte en ce moment, d'après les horaires
+  officiels), puis celles où l'automate vérifie souvent 100 à 150 €. Aucune liste publique ne dit quels automates s'adaptent au solde (« plafond
+  dynamique ») : on le note en touchant la station, et la note reste sur l'iPad (`web/js/purse.js`).
 - Longs trajets : si ce qu'il reste dans la voiture ne suffit pas, Opel Dash propose où faire le plein ou recharger (prix, vrai détour calculé
   sur la route, niveau en arrivant), avec trois choix. En électrique, jamais plus de 80 % par recharge.
 - Préparer un voyage : étapes et rendez-vous, partir ou arriver à telle heure, durée avec les bouchons de cette heure-là, meilleure heure de
@@ -67,7 +76,7 @@ l'ouverture suivante et bascule dessus d'un seul bloc (Réglages › Mise à jou
 - En arrière-plan (Waze en plein écran, par exemple), l'iPad met l'appli en pause : pas de vitesse ni de trajet compté.
 - Sans clé TomTom, le guidage intégré ne connaît pas les bouchons (Valhalla, données OpenStreetMap).
 - L'offre gratuite de TomTom compte 2 500 demandes d'incidents et 20 000 calculs d'itinéraire par mois : l'appli demande les incidents toutes les
-  2 minutes en route, et s'arrête à 2 400. La préparation de voyage a son propre compteur.
+  2 minutes en route, et s'arrête à 2 400. Les itinéraires ont leur propre compteur : une comparaison toutes les 4 minutes en route.
 - Calendrier scolaire : 2026-2027 et 2027-2028, dans `web/js/voyage.js`. À compléter pour les années suivantes.
 - Capteurs de mouvement : l'iPad peut redemander l'accord à chaque ouverture de l'appli.
 

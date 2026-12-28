@@ -83,7 +83,7 @@ export function voyageResult(model, { halt = null } = {}) {
   if (!ask.to) return `<div class="hint">${icon('luggage', '7rem', 1.6)}<b>Où vas-tu ?</b><p>Choisis l’arrivée. Opel Dash calcule la durée avec les bouchons, les pleins ou les recharges, le prix, la météo sur la route et ce qui est prévu ce jour-là.</p><button class="main-button go-blue" data-ask="to">Choisir l’arrivée</button></div>`;
   if (v.state === 'failed') {
     return v.lost ? '<div class="hint"><b>Aucune route trouvée</b><p>Ces lieux ne sont pas reliés par la route. Change le départ, une étape ou l’arrivée.</p></div>'
-      : '<div class="hint"><b>Pas de réponse</b><p>Le calcul repart tout seul quand la connexion revient.</p><button class="main-button ink" data-again>Réessayer</button></div>';
+      : '<div class="hint"><b>Pas de réponse</b><p>Le calcul repart tout seul quand la connexion revient.</p><button class="main-button ink" data-recount>Réessayer</button></div>';
   }
   if (!r) return `<div class="hint">${icon('loader-circle', '6rem', 2.2).replace('class="', 'class="spin ')}<b>Calcul du voyage…</b></div>`;
   const jam = Math.round(r.delay / 60), facts = [
@@ -114,5 +114,5 @@ const row = (mark, hue, title, detail) => `<div class="line"><span class="dot" s
 
 export const voyageActs = (model) => {
   const { voyage: { ask, result, state } } = model, later = ask.when !== 'now' && result && result.start - Date.now() > HOUR / 2;
-  return ask.to ? `<div class="acts"><button class="main-button" data-wipe>Effacer</button><button class="main-button go-blue" data-depart ${result && state === 'ready' ? '' : 'disabled'}>${icon('navigation', '2.4rem', 2.4)}${later ? 'Partir maintenant' : 'C’est parti'}</button></div>` : '';
+  return ask.to ? `<div class="acts"><button class="main-button" data-wipe>Effacer</button><button class="main-button go-blue" data-embark ${result && state === 'ready' ? '' : 'disabled'}>${icon('navigation', '2.4rem', 2.4)}${later ? 'Partir maintenant' : 'C’est parti'}</button></div>` : '';
 };

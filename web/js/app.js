@@ -7,10 +7,12 @@ import { Keyboard } from './keyboard.js';
 import { ReliefMap } from './map-relief.js';
 import { LETTERS } from './map-style.js';
 import { Model } from './model.js';
+import { Navigator } from './navigator.js';
 import { Puck } from './puck.js';
 import { ScreenGuard } from './screen.js';
 import { Sheets } from './sheets.js';
 import { Updates } from './update.js';
+import { VERSION } from './version.js';
 import { showInstall, showWelcome } from './welcome.js';
 
 const $ = (id) => document.getElementById(id);
@@ -127,7 +129,7 @@ model.on('overview', () => map.preview({ asked: true, along: model.nav.progress?
 model.on('pins', (list) => { map.pins = list; });
 model.on('ways', (list) => { map.others = list; });
 model.on('survey', (points, room) => map.survey(points, room));
-map.onPin = (id) => sheets.pick(id);
+map.onPin = (id) => (id === 'offer' ? model.alerts.accept() : sheets.pick(id));
 model.on('hazards', (list) => { map.hazards = model.nav.route ? list : []; });
 const incidents = () => {
   const { line } = model.nav.route ?? {};
@@ -176,20 +178,24 @@ addEventListener('storage', (e) => e.key === 'od.spotify.token' && recheck());
 document.addEventListener('visibilitychange', () => document.hidden || recheck());
 model.spotify.on('link', () => { linked = access(); });
 
-// Nouvelle version : tout de suite si la voiture est à l'arrêt et l'écran au repos, sinon au prochain passage dans les réglages.
+// Nouvelle version : tout de suite si l'appli vient de s'ouvrir. Sinon elle se propose, voiture arrêtée et écran au repos.
 const opened = Date.now();
-updates.on('change', (state) => {
-  if (state !== 'ready') return;
-  const idle = !model.nav.active && !model.demo && model.gps.kmh === 0 && !sheets.opened && !model.music;
-  // Une seule fois par quart d'heure : quoi qu'il arrive, l'appli ne se recharge jamais en boucle.
-  if (idle && Date.now() - opened < 60000 && Date.now() - store.get('reloaded', 0) > 900000) {
-    store.set('updated', Date.now());
+let offered = 0;
+function renewal() {
+  if (model.nav.active || model.demo || model.gps.kmh > 0 || sheets.opened || model.music || model.alerts.current || $('boot') || document.hidden) {
+    setTimeout(renewal, 2500);
+  } else if (Date.now() - opened < 60000 && Date.now() - store.get('reloaded', 0) > 900000) {
+    // Une seule fois par quart d'heure : quoi qu'il arrive, l'appli ne se recharge jamais en boucle.
     store.set('reloaded', Date.now());
     updates.apply();
-  } else {
-    model.say('Nouvelle version prête : Réglages › Mise à jour');
+  } else if (Date.now() - offered > 3600000) {
+    offered = Date.now();
+    model.alerts.show('update', 'Nouvelle version prête', 'Deux secondes, et tu reviens ici', { seconds: 25, act: 'Installer', run: () => updates.apply(), no: () => {} });
   }
-});
+}
+updates.on('change', (state) => state === 'ready' && renewal());
+// Écran allumé toute la journée : on regarde de temps en temps s'il y a du nouveau.
+setInterval(() => !document.hidden && model.gps.kmh < 3 && updates.check(true), 1800000);
 
 // L'iPad ne doit ni zoomer la page, ni la faire glisser.
 for (const n of ['gesturestart', 'gesturechange', 'dblclick', 'contextmenu', 'dragstart']) document.addEventListener(n, (e) => e.preventDefault(), { passive: false });
@@ -225,6 +231,33 @@ addEventListener('resize', () => {
 /** « Samedi 26 décembre » */
 const today = () => new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()).replace(/^./, (c) => c.toUpperCase());
 
+/** L'ouverture, sur `boot`, un bloc qui couvre tout l'écran. `quick` : le logo ne fait que passer. */
+function opening(boot, quick = false) {
+  home.hide();
+  return playBoot(boot, {
+    night: model.night, name: model.settings.driver, date: today(), quick,
+    enter() {
+      map.land();
+      home.enter();
+      return home.narrow ? null : { ...map.landing, layer: $('pucks') };
+    },
+  });
+}
+/** Après une mise à jour : ce qui a changé, une seule fois, et jamais en roulant. */
+function news() {
+  if (store.get('seen') === VERSION || Navigator.pending() || model.nav.active || model.gps.kmh > 4 || model.demo || sheets.opened || document.hidden) return;
+  store.set('seen', VERSION);
+  sheets.open('news');
+}
+// « Revoir » l'ouverture, depuis les nouveautés et les réglages.
+model.on('opening', () => {
+  if ($('boot')) return;
+  sheets.close();
+  const boot = Object.assign(document.createElement('div'), { id: 'boot', innerHTML: '<div class="blank"></div>' });
+  document.body.append(boot);
+  opening(boot);
+});
+
 async function start() {
   apply();
   light(model.night);
@@ -238,7 +271,7 @@ async function start() {
     boot.remove();
     await showInstall();
   } else {
-    const updated = Date.now() - store.get('updated', 0) < 20000, recent = Date.now() - store.get('left', 0) < 600000;
+    const updated = Date.now() - store.get('updated', 0) < 20000;
     store.remove('updated');
     if (!store.get('welcomed')) {
       boot.remove();
@@ -248,20 +281,13 @@ async function start() {
         model.gps.start();
       })) || model.settings.driver;
       store.set('welcomed', true);
+      store.set('seen', VERSION);
     } else {
-      home.hide();
-      playBoot(boot, {
-        night: model.night, name: model.settings.driver, date: today(), quick: updated || recent || model.settings.boot === 'short' || params.has('vite'),
-        enter() {
-          map.land();
-          home.enter();
-        },
-      });
+      opening(boot, !!Navigator.pending() || model.settings.boot === 'short' || params.has('vite') || (updated && store.get('seen') !== null)).then(() => setTimeout(news, 1100));
       if (updated) model.say('Opel Dash est à jour');
     }
   }
   model.start();
-  document.addEventListener('visibilitychange', () => document.hidden && store.set('left', Date.now()));
   if (params.has('demo')) model.emit('startDemo');
 }
 
